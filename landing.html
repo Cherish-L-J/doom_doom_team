@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emergency Blood Donation App</title>
+  <meta name="description" content="Aplikasi Android darurat donor darah yang menghubungkan pendonor dengan rumah sakit secara real-time." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🩸</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- NAV -->
+  <nav class="navbar" id="navbar">
+    <div class="nav-inner">
+      <a class="nav-brand" href="#">
+        <span class="brand-drop">🩸</span>
+        <span>BloodDonor<strong>SSS</strong></span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="#features">Fitur</a></li>
+        <li><a href="#flow">Alur</a></li>
+        <li><a href="#tech">Tech Stack</a></li>
+        <li><a href="#security">Keamanan</a></li>
+        <li><a href="#eligibility">Kelayakan</a></li>
+        <li><a href="#setup" class="btn-nav">Setup</a></li>
+      </ul>
+      <button class="hamburger" id="hamburger" aria-label="Menu">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- HERO -->
+  <header class="hero" id="home">
+    <div class="hero-bg">
+      <div class="blob blob-1"></div>
+      <div class="blob blob-2"></div>
+    </div>
+    <div class="container hero-content">
+      <div class="hero-badge">🎓 Mobile Application Development · Semester 4</div>
+      <h1 class="hero-title">
+        Emergency<br/>
+        <span class="gradient-text">Blood Donation</span><br/>
+        App
+      </h1>
+      <p class="hero-sub">
+        Aplikasi Android yang menghubungkan <strong>pendonor</strong> dengan
+        <strong>rumah sakit</strong> secara real-time.<br/>
+        Respons cepat. Enkripsi penuh. Tanpa biaya API.
+      </p>
+      <div class="hero-badges">
+        <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android" />
+        <img src="https://img.shields.io/badge/Min%20SDK-24%20Nougat-1565C0?style=flat-square" alt="Min SDK" />
+        <img src="https://img.shields.io/badge/Backend-Firebase-FF6F00?style=flat-square&logo=firebase&logoColor=white" alt="Firebase" />
+        <img src="https://img.shields.io/badge/Language-Java-B07219?style=flat-square&logo=java&logoColor=white" alt="Java" />
+        <img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="MIT" />
+      </div>
+      <div class="hero-cta">
+        <a href="#features" class="btn-primary">Lihat Fitur</a>
+        <a href="https://github.com" target="_blank" class="btn-ghost">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+          GitHub
+        </a>
+      </div>
+    </div>
+    <div class="hero-scroll">
+      <span>Scroll</span>
+      <div class="scroll-line"></div>
+    </div>
+  </header>
+
+  <!-- STATS -->
+  <section class="stats-bar">
+    <div class="container stats-grid">
+      <div class="stat-item">
+        <span class="stat-num">45+</span>
+        <span class="stat-label">Java Classes</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-num">3</span>
+        <span class="stat-label">Tingkat Urgensi</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-num">7</span>
+        <span class="stat-label">Kriteria Kelayakan</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-num">AES-128</span>
+        <span class="stat-label">Enkripsi Chat</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-num">0</span>
+        <span class="stat-label">Biaya API</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section class="section" id="features">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">✨ Fitur</div>
+        <h2>Semua yang dibutuhkan<br/>dalam satu aplikasi</h2>
+        <p>Dari broadcast darurat hingga selesai donor — semua alur terpandu secara real-time.</p>
+      </div>
+
+      <div class="features-grid">
+
+        <div class="feature-card card-red">
+          <div class="feature-icon">🚨</div>
+          <h3>Emergency Broadcast</h3>
+          <p>Rumah sakit menyiarkan permintaan darah darurat dengan 3 tingkat urgensi langsung ke semua pendonor yang cocok.</p>
+          <div class="urgency-badges">
+            <span class="badge-urgent">🔴 Sangat Urgent</span>
+            <span class="badge-mid">🟡 Urgent Biasa</span>
+            <span class="badge-low">🟢 Kebutuhan Biasa</span>
+          </div>
+        </div>
+
+        <div class="feature-card card-blue">
+          <div class="feature-icon">🩸</div>
+          <h3>Feed Real-Time</h3>
+          <p>Pendonor melihat semua permintaan aktif, diurutkan berdasarkan urgensi dan waktu. Badge warna langsung menunjukkan prioritas.</p>
+          <ul class="feature-list">
+            <li>Timer elapsed sejak permintaan dibuat</li>
+            <li>Golongan darah & jumlah kantong</li>
+            <li>Nama rumah sakit & catatan dokter</li>
+          </ul>
+        </div>
+
+        <div class="feature-card card-green">
+          <div class="feature-icon">🗺️</div>
+          <h3>Peta Interaktif</h3>
+          <p>OpenStreetMap + OSRM routing gratis tanpa API key. Navigasi ke rumah sakit dengan estimasi waktu tempuh.</p>
+          <ul class="feature-list">
+            <li>osmdroid 6.1.18</li>
+            <li>Routing OSRM (gratis)</li>
+            <li>Layer pendonor aktif real-time</li>
+          </ul>
+        </div>
+
+        <div class="feature-card card-purple">
+          <div class="feature-icon">💬</div>
+          <h3>Chat Terenkripsi</h3>
+          <p>Komunikasi dua arah antara pendonor dan RS dengan enkripsi AES-128 CBC end-to-end.</p>
+          <ul class="feature-list">
+            <li>Edit & hapus pesan (long-press)</li>
+            <li>Voice note + waveform visual</li>
+            <li>Video message, foto, dokumen</li>
+          </ul>
+        </div>
+
+        <div class="feature-card card-amber">
+          <div class="feature-icon">📋</div>
+          <h3>Manajemen Pendonor</h3>
+          <p>Rumah sakit mengelola antrian pendonor — setujui, scan QR kedatangan, input checkup, konfirmasi selesai donor.</p>
+          <ul class="feature-list">
+            <li>Scan QR tiket pendonor</li>
+            <li>Form checkup (tensi, Hb, berat)</li>
+            <li>QR selesai donor untuk pendonor</li>
+          </ul>
+        </div>
+
+        <div class="feature-card card-teal">
+          <div class="feature-icon">📊</div>
+          <h3>Manajemen Stok Darah</h3>
+          <p>RS memantau dan memperbarui stok darah per golongan dengan peringatan otomatis.</p>
+          <ul class="feature-list">
+            <li>Toggle penerimaan per golongan</li>
+            <li>Peringatan stok kritis & penuh</li>
+            <li>Broadcast kebutuhan otomatis</li>
+          </ul>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- FLOW -->
+  <section class="section section-dark" id="flow">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">🔄 Alur</div>
+        <h2>Donor end-to-end<br/>dalam satu aplikasi</h2>
+        <p>Setiap langkah dilacak secara real-time di Firebase.</p>
+      </div>
+
+      <div class="flow-wrapper">
+        <div class="flow-steps">
+          <div class="flow-step" data-step="1">
+            <div class="step-dot">1</div>
+            <div class="step-content">
+              <h4>Pendonor Daftar</h4>
+              <p>Pendonor melihat permintaan di feed dan tekan "Bersedia Donor"</p>
+              <span class="status-badge status-pending">PENDING</span>
+            </div>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-step" data-step="2">
+            <div class="step-dot">2</div>
+            <div class="step-content">
+              <h4>RS Menyetujui</h4>
+              <p>Rumah sakit memilih dan menyetujui pendonor dari daftar pelamar</p>
+              <span class="status-badge status-approved">APPROVED</span>
+            </div>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-step" data-step="3">
+            <div class="step-dot">3</div>
+            <div class="step-content">
+              <h4>Tiket QR Diterbitkan</h4>
+              <p>Pendonor menerima tiket QR unik dan menuju rumah sakit</p>
+              <span class="status-badge status-approved">APPROVED</span>
+            </div>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-step" data-step="4">
+            <div class="step-dot">4</div>
+            <div class="step-content">
+              <h4>Verifikasi Kedatangan</h4>
+              <p>RS scan QR tiket pendonor untuk konfirmasi tiba di lokasi</p>
+              <span class="status-badge status-arrived">ARRIVED</span>
+            </div>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-step" data-step="5">
+            <div class="step-dot">5</div>
+            <div class="step-content">
+              <h4>Checkup Kesehatan</h4>
+              <p>RS input hasil pemeriksaan: tekanan darah, Hb, berat badan</p>
+              <span class="status-badge status-arrived">ARRIVED</span>
+            </div>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-step" data-step="6">
+            <div class="step-dot">6</div>
+            <div class="step-content">
+              <h4>Proses Donor</h4>
+              <p>Pendonor dinyatakan layak dan mendonorkan darah</p>
+              <span class="status-badge status-donating">DONATING</span>
+            </div>
+          </div>
+          <div class="flow-connector"></div>
+          <div class="flow-step" data-step="7">
+            <div class="step-dot">✓</div>
+            <div class="step-content">
+              <h4>Selesai & Tercatat</h4>
+              <p>Pendonor scan QR RS → donasi selesai, riwayat tercatat otomatis</p>
+              <span class="status-badge status-completed">COMPLETED</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TECH STACK -->
+  <section class="section" id="tech">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">🏗️ Tech Stack</div>
+        <h2>Dibangun dengan<br/>teknologi terpilih</h2>
+        <p>Semua library open-source. Tidak ada biaya API tersembunyi.</p>
+      </div>
+
+      <div class="tech-grid">
+        <div class="tech-col">
+          <h3 class="tech-col-title">📱 Frontend Android</h3>
+          <div class="tech-items">
+            <div class="tech-item">
+              <span class="tech-icon">☕</span>
+              <div>
+                <strong>Java</strong>
+                <span>Android SDK · Min API 24</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">🎨</span>
+              <div>
+                <strong>Material Design 3</strong>
+                <span>Material Components for Android</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">🗺️</span>
+              <div>
+                <strong>osmdroid 6.1.18</strong>
+                <span>OpenStreetMap · OSRM routing</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">📷</span>
+              <div>
+                <strong>CameraX 1.4.1</strong>
+                <span>Foto, video message, preview</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">🔳</span>
+              <div>
+                <strong>ZXing Android 4.3.0</strong>
+                <span>Generate & scan QR Code</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">📍</span>
+              <div>
+                <strong>Play Services Location 21</strong>
+                <span>GPS presisi + foreground tracking</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tech-col">
+          <h3 class="tech-col-title">☁️ Backend & Keamanan</h3>
+          <div class="tech-items">
+            <div class="tech-item">
+              <span class="tech-icon">🔥</span>
+              <div>
+                <strong>Firebase Realtime Database</strong>
+                <span>Sync real-time pendonor ↔ RS</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">🔐</span>
+              <div>
+                <strong>Firebase Authentication</strong>
+                <span>Email/Password untuk dua peran</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">🔒</span>
+              <div>
+                <strong>AES-128 CBC</strong>
+                <span>Enkripsi pesan chat end-to-end</span>
+              </div>
+            </div>
+            <div class="tech-item">
+              <span class="tech-icon">🧮</span>
+              <div>
+                <strong>SHA-256 Key Derivation</strong>
+                <span>Key unik per room chat dari roomId</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Firebase Schema -->
+      <div class="schema-section">
+        <h3>🗄️ Firebase Database Schema</h3>
+        <div class="schema-grid">
+          <div class="schema-node">
+            <div class="schema-title">/emergency_requests</div>
+            <div class="schema-fields">
+              <span>hospitalId · bloodType</span>
+              <span>urgency · urgencyLevel</span>
+              <span>bagsNeeded · status</span>
+              <span>timestamp · isEmergency</span>
+            </div>
+          </div>
+          <div class="schema-node">
+            <div class="schema-title">/applicants/{reqId}/{uid}</div>
+            <div class="schema-fields">
+              <span>status · applyTime</span>
+              <span>donorName · bloodType</span>
+              <span>height · weight</span>
+              <span>arriveTime · completedAt</span>
+            </div>
+          </div>
+          <div class="schema-node">
+            <div class="schema-title">/chats/{uid1}_{uid2}</div>
+            <div class="schema-fields">
+              <span class="encrypted">🔒 text (AES-128)</span>
+              <span class="encrypted">🔒 lastMessage (AES-128)</span>
+              <span>type · timestamp</span>
+              <span>read · edited</span>
+            </div>
+          </div>
+          <div class="schema-node">
+            <div class="schema-title">/donorHistory/{uid}</div>
+            <div class="schema-fields">
+              <span>hospitalName · bloodType</span>
+              <span>date · arriveTime</span>
+              <span>requestId · timestamp</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECURITY -->
+  <section class="section section-dark" id="security">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">🔒 Keamanan</div>
+        <h2>Enkripsi end-to-end<br/>untuk setiap pesan</h2>
+      </div>
+
+      <div class="security-grid">
+        <div class="crypto-card">
+          <h3>Skema Enkripsi AES-128 CBC</h3>
+          <div class="code-block">
+<pre><code>Key Derivation : SHA-256(roomId + APP_SECRET) → 32 bytes
+Key            : byte[0..15]   ← AES-128 key
+IV             : byte[16..31]  ← Initialization Vector
+Algorithm      : AES/CBC/PKCS5Padding
+Storage        : Base64(ciphertext) → Firebase</code></pre>
+          </div>
+          <div class="crypto-points">
+            <div class="crypto-point">
+              <span class="cp-icon">✓</span>
+              <span>Setiap room chat memiliki key enkripsi berbeda</span>
+            </div>
+            <div class="crypto-point">
+              <span class="cp-icon">✓</span>
+              <span>Preview pesan di chat list juga terenkripsi</span>
+            </div>
+            <div class="crypto-point">
+              <span class="cp-icon">✓</span>
+              <span>Pesan lama yang belum terenkripsi tetap terbaca (graceful fallback)</span>
+            </div>
+            <div class="crypto-point">
+              <span class="cp-icon">✓</span>
+              <span>Pesan otomatis dari RS juga terenkripsi via DonationFlowHelper</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="permissions-card">
+          <h3>Permissions Android</h3>
+          <div class="perm-list">
+            <div class="perm-item">
+              <span class="perm-icon">📍</span>
+              <div>
+                <strong>ACCESS_FINE_LOCATION</strong>
+                <span>GPS presisi untuk peta & tracking</span>
+              </div>
+            </div>
+            <div class="perm-item">
+              <span class="perm-icon">🌐</span>
+              <div>
+                <strong>INTERNET</strong>
+                <span>Firebase & tile peta OpenStreetMap</span>
+              </div>
+            </div>
+            <div class="perm-item">
+              <span class="perm-icon">📷</span>
+              <div>
+                <strong>CAMERA</strong>
+                <span>Foto, video message, scan QR</span>
+              </div>
+            </div>
+            <div class="perm-item">
+              <span class="perm-icon">🎙️</span>
+              <div>
+                <strong>RECORD_AUDIO</strong>
+                <span>Voice note dalam chat</span>
+              </div>
+            </div>
+            <div class="perm-item">
+              <span class="perm-icon">🔔</span>
+              <div>
+                <strong>POST_NOTIFICATIONS</strong>
+                <span>Notifikasi layanan background GPS</span>
+              </div>
+            </div>
+            <div class="perm-item">
+              <span class="perm-icon">⚙️</span>
+              <div>
+                <strong>FOREGROUND_SERVICE_LOCATION</strong>
+                <span>Tracking lokasi donor aktif</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ELIGIBILITY + BLOOD COMPAT -->
+  <section class="section" id="eligibility">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">🩺 Kelayakan & Kompatibilitas</div>
+        <h2>Evaluasi medis otomatis<br/>berbasis 7 kriteria</h2>
+        <p>Sistem memeriksa kelayakan donor secara otomatis sebelum pendonor bisa mendaftar.</p>
+      </div>
+
+      <div class="elig-grid">
+        <div class="elig-col">
+          <h3>Kriteria Kelayakan Donor</h3>
+          <div class="criteria-list">
+            <div class="criterion">
+              <span class="crit-num">01</span>
+              <div>
+                <strong>Penangguhan pasca-gagal RS</strong>
+                <span>24 jam setelah tidak lulus pemeriksaan offline</span>
+              </div>
+            </div>
+            <div class="criterion">
+              <span class="crit-num">02</span>
+              <div>
+                <strong>Jeda antar donasi</strong>
+                <span>Minimal 2 bulan kalender</span>
+              </div>
+            </div>
+            <div class="criterion">
+              <span class="crit-num">03</span>
+              <div>
+                <strong>Berat badan</strong>
+                <span>Minimal 45 kg</span>
+              </div>
+            </div>
+            <div class="criterion">
+              <span class="crit-num">04</span>
+              <div>
+                <strong>Tinggi & IMT</strong>
+                <span>Min. 145 cm · IMT ≥ 17.0 kg/m²</span>
+              </div>
+            </div>
+            <div class="criterion">
+              <span class="crit-num">05</span>
+              <div>
+                <strong>Rentang usia</strong>
+                <span>17 — 60 tahun</span>
+              </div>
+            </div>
+            <div class="criterion">
+              <span class="crit-num">06</span>
+              <div>
+                <strong>Frekuensi donasi</strong>
+                <span>Maksimal 5× dalam 365 hari terakhir</span>
+              </div>
+            </div>
+            <div class="criterion">
+              <span class="crit-num">07</span>
+              <div>
+                <strong>Verifikasi akun</strong>
+                <span>Akun harus terverifikasi oleh admin</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="compat-col">
+          <h3>Kompatibilitas Golongan Darah</h3>
+          <div class="blood-table-wrapper">
+            <table class="blood-table">
+              <thead>
+                <tr>
+                  <th>Donor</th>
+                  <th>Dapat Mendonor ke</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="blood-tag blood-o-neg">O−</span></td>
+                  <td><span class="all-tag">Semua golongan 🌟</span></td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-o-pos">O+</span></td>
+                  <td>O+, A+, B+, AB+</td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-a-neg">A−</span></td>
+                  <td>A−, A+, AB−, AB+</td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-a-pos">A+</span></td>
+                  <td>A+, AB+</td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-b-neg">B−</span></td>
+                  <td>B−, B+, AB−, AB+</td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-b-pos">B+</span></td>
+                  <td>B+, AB+</td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-ab-neg">AB−</span></td>
+                  <td>AB−, AB+</td>
+                </tr>
+                <tr>
+                  <td><span class="blood-tag blood-ab-pos">AB+</span></td>
+                  <td><span class="recv-tag">Hanya AB+ (Penerima Universal)</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETUP -->
+  <section class="section section-dark" id="setup">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">🚀 Setup</div>
+        <h2>Jalankan dalam<br/>beberapa langkah</h2>
+      </div>
+
+      <div class="setup-steps">
+        <div class="setup-step">
+          <div class="setup-num">1</div>
+          <div class="setup-body">
+            <h4>Clone Repositori</h4>
+            <div class="code-block">
+<pre><code>git clone https://github.com/username/emergency-blood-donation-app.git
+cd emergency-blood-donation-app</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="setup-step">
+          <div class="setup-num">2</div>
+          <div class="setup-body">
+            <h4>Setup Firebase</h4>
+            <ol class="setup-list">
+              <li>Buka <a href="https://console.firebase.google.com" target="_blank">Firebase Console</a></li>
+              <li>Buat project baru atau gunakan yang ada</li>
+              <li>Tambahkan Android app: <code>com.example.emergency_blood_donation_app</code></li>
+              <li>Download <code>google-services.json</code> → letakkan di <code>app/</code></li>
+              <li>Aktifkan <strong>Realtime Database</strong> + <strong>Authentication</strong></li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="setup-step">
+          <div class="setup-num">3</div>
+          <div class="setup-body">
+            <h4>Firebase Rules (Development)</h4>
+            <div class="code-block">
+<pre><code>{
+  "rules": {
+    ".read": "auth != null",
+    ".write": "auth != null"
+  }
+}</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="setup-step">
+          <div class="setup-num">4</div>
+          <div class="setup-body">
+            <h4>Build & Run di Android Studio</h4>
+            <div class="code-block">
+<pre><code>File → Open → pilih folder project
+File → Sync Project with Gradle Files
+Run → Run 'app'   (Shift+F10)</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="prereqs">
+        <h4>Prasyarat</h4>
+        <div class="prereq-list">
+          <span>Android Studio Hedgehog+</span>
+          <span>JDK 11+</span>
+          <span>Android API 24+</span>
+          <span>Akun Firebase (Google)</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FOOTER -->
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-drop">🩸</span>
+        <strong>BloodDonorSSS</strong>
+      </div>
+      <p class="footer-tagline">
+        Dikembangkan sebagai proyek <strong>Mobile Application Development (MAD)</strong> · Semester 4
+      </p>
+      <p class="footer-quote">
+        🩸 Setiap tetes darah yang Anda donorkan bisa menyelamatkan nyawa seseorang. 🩸
+      </p>
+      <div class="footer-links">
+        <a href="#features">Fitur</a>
+        <a href="#flow">Alur</a>
+        <a href="#tech">Tech Stack</a>
+        <a href="#security">Keamanan</a>
+        <a href="#setup">Setup</a>
+      </div>
+      <p class="footer-copy">MIT License · 2024</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
