@@ -141,24 +141,22 @@ function renderShell(view, opts) {
       { route: "#/home", icon: "🏠", label: "Beranda" },
       { route: "#/map", icon: "🗺️", label: "Peta" },
       { route: "#/chat", icon: "💬", label: "Chat" },
-      { route: "#/history", icon: "📜", label: "Riwayat" },
       { route: "#/profile", icon: "👤", label: "Profil" },
     ],
     HOSPITAL: [
       { route: "#/hospital", icon: "🏠", label: "Beranda" },
-      { route: "#/hospital/requests", icon: "🚨", label: "Siaran" },
+      { route: "#/map", icon: "🗺️", label: "Peta" },
       { route: "#/chat", icon: "💬", label: "Chat" },
       { route: "#/profile", icon: "👤", label: "Profil" },
     ],
     ADMIN: [
       { route: "#/admin", icon: "🏠", label: "Beranda" },
-      { route: "#/admin/kyc", icon: "🪪", label: "KYC" },
       { route: "#/admin/map", icon: "🗺️", label: "Peta" },
       { route: "#/chat", icon: "💬", label: "Chat" },
+      { route: "#/profile", icon: "👤", label: "Profil" },
     ],
   };
   const items = navItems[role] || navItems.DONOR;
-  const active = (App.route || {}).name;
   view.innerHTML = `
     <header class="topbar">
       <div class="topbar-inner">
@@ -166,21 +164,14 @@ function renderShell(view, opts) {
         <div class="topbar-right">
           <span class="chip">${roleLabel(role)}</span>
           <a href="#/profile" class="avatar" title="${esc(name)}">${esc(initials(name))}</a>
-          <button class="btn btn-ghost btn-sm" id="btn-logout">Keluar</button>
         </div>
       </div>
     </header>
     <main class="page" id="page"></main>
     <nav class="bottomnav">
-      ${items.map(i => `<a href="${i.route}" class="bottomnav-item ${i.route === "#" + location.hash.slice(1) ? "active" : ""}"><span>${i.icon}</span><small>${i.label}</small></a>`).join("")}
+      ${items.map(i => `<a href="${i.route}" class="bottomnav-item ${i.route === "#" + location.hash.split("?")[0].slice(1) ? "active" : ""}"><span>${i.icon}</span><small>${i.label}</small></a>`).join("")}
     </nav>
   `;
-  view.querySelector("#btn-logout").onclick = async () => {
-    if (App.profileRef) App.profileRef.off("value", App.profileListener);
-    await auth.signOut();
-    App.user = null; App.profile = null;
-    navigate("#/login", true);
-  };
   return view.querySelector("#page");
 }
 
@@ -243,10 +234,10 @@ function confirmDialog(title, message, okLabel = "Ya, Lanjutkan") {
   });
 }
 
-function promptDialog(title, message, placeholder = "") {
+function promptDialog(title, message, placeholder = "", initialValue = "") {
   return modal({
     title,
-    body: `<p class="muted">${message}</p><input class="input" id="dlg-prompt" placeholder="${esc(placeholder)}">`,
+    body: `<p class="muted">${message}</p><input class="input" id="dlg-prompt" placeholder="${esc(placeholder)}" value="${esc(initialValue)}">`,
     actions: [
       { label: "Batal", value: null },
       { label: "Kirim", primary: true, onClick: (close) => close(document.getElementById("dlg-prompt").value) }

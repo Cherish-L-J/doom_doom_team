@@ -290,3 +290,93 @@ function fmtEta(seconds) {
   if (m < 60) return `${m} menit`;
   return `${Math.floor(m / 60)} jam ${m % 60} menit`;
 }
+
+// ---------------------------------------------------------------- Komponen form
+// Daftar provinsi & kota besar (untuk datalist autocomplete alamat / tempat lahir)
+const ID_PROVINCES = ["Aceh","Sumatera Utara","Sumatera Barat","Riau","Kepulauan Riau","Jambi","Sumatera Selatan","Bengkulu","Lampung","Kepulauan Bangka Belitung","DKI Jakarta","Jawa Barat","Jawa Tengah","DI Yogyakarta","Jawa Timur","Banten","Bali","Nusa Tenggara Barat","Nusa Tenggara Timur","Kalimantan Barat","Kalimantan Tengah","Kalimantan Selatan","Kalimantan Timur","Kalimantan Utara","Sulawesi Utara","Gorontalo","Sulawesi Tengah","Sulawesi Barat","Sulawesi Selatan","Sulawesi Tenggara","Maluku","Maluku Utara","Papua","Papua Barat"];
+const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semarang","Solo","Magelang","Yogyakarta","Surabaya","Malang","Sidoarjo","Gresik","Kediri","Serang","Tangerang","Tangerang Selatan","Cilegon","Denpasar","Mataram","Kupang","Pontianak","Palangka Raya","Banjarmasin","Samarinda","Balikpapan","Tarakan","Makassar","Parepare","Palu","Manado","Gorontalo","Mamuju","Kendari","Ambon","Ternate","Jayapura","Sorong","Banda Aceh","Medan","Padang","Pekanbaru","Batam","Tanjung Pinang","Jambi","Palembang","Lubuklinggau","Bengkulu","Bandar Lampung","Metro","Pangkalpinang","Cirebon","Sukabumi","Tasikmalaya","Purwokerto","Cilacap","Klaten","Salatiga","Madiun","Jember","Probolinggo","Batang","Tegal"];
+
+/** Normalisasi nomor HP Indonesia: 08xx / 8xx / 62xx → +628xx. */
+function normalizePhone(raw) {
+  let s = String(raw || "").replace(/[^\d+]/g, "");
+  if (s.startsWith("+")) return s;
+  if (s.startsWith("0")) return "+62" + s.slice(1);
+  if (s.startsWith("62")) return "+" + s;
+  if (s.startsWith("8")) return "+62" + s;
+  return "+62" + s;
+}
+
+/** Cek status ketentuan password (5 aturan, sama dengan Android). */
+function pwChecks(pw) {
+  return [
+    { key: "len", ok: (pw || "").length >= 8, label: "Min. 8 karakter" },
+    { key: "low", ok: /[a-z]/.test(pw || ""), label: "Huruf kecil" },
+    { key: "up", ok: /[A-Z]/.test(pw || ""), label: "Huruf besar" },
+    { key: "num", ok: /[0-9]/.test(pw || ""), label: "Angka" },
+    { key: "sym", ok: /[@#$%^&+=!]/.test(pw || ""), label: "Simbol (@#$%^&+=!)" },
+  ];
+}
+function pwValid(pw) { return PASSWORD_RE.test(pw || ""); }
+
+/**
+ * Pasangan input password + konfirmasi dengan toggle mata dan indikator aturan live.
+ * markup: <div data-pw id="X"></div>, lalu bindPasswordPair(root) — di dalam root
+ * harus ada input#X dan input#X-confirm.
+ */
+function pwFieldHTML(id, placeholder) {
+  return `
+    <div class="pw-wrap">
+      <input class="input" id="${id}" type="password" placeholder="${placeholder}" autocomplete="new-password" required>
+      <button type="button" class="pw-eye" data-eye="${id}" aria-label="Tampilkan password">👁</button>
+    </div>
+    <div class="pw-wrap">
+      <input class="input" id="${id}-confirm" type="password" placeholder="Ketik ulang password" autocomplete="new-password" required>
+      <button type="button" class="pw-eye" data-eye="${id}-confirm" aria-label="Tampilkan password">👁</button>
+    </div>
+    <ul class="pw-rules" data-rules="${id}">
+      ${pwChecks("").map(c => `<li data-rule="${c.key}">${c.label}</li>`).join("")}
+    </ul>
+    <small class="hint" data-pwmsg="${id}"></small>`;
+}
+
+function bindPasswordPair(root, id) {
+  const pw = root.querySelector("#" + id);
+  const conf = root.querySelector("#" + id + "-confirm");
+  const rules = root.querySelector(`[data-rules="${id}"]`);
+  const msg = root.querySelector(`[data-pwmsg="${id}"]`);
+
+  // toggle mata
+  root.querySelectorAll(`[data-eye="${id}"], [data-eye="${id}-confirm"]`).forEach(btn => {
+    btn.onclick = () => {
+      const target = root.querySelector("#" + btn.dataset.eye);
+      const show = target.type === "password";
+      target.type = show ? "text" : "password";
+      btn.textContent = show ? "🙈" : "👁";
+    };
+  });
+
+  function refresh() {
+    if (rules) {
+      pwChecks(pw.value).forEach(c => {
+        const li = rules.querySelector(`[data-rule="${c.key}"]`);
+        if (li) li.classList.toggle("ok", c.ok);
+      });
+    }
+    if (msg) {
+      if (conf.value && conf.value !== pw.value) msg.textContent = "✕ Konfirmasi password belum sama";
+      else if (pwValid(pw.value) && conf.value === pw.value) msg.textContent = "✓ Password valid";
+      else msg.textContent = "";
+    }
+  }
+  [pw, conf].forEach(i => i.addEventListener("input", refresh));
+  refresh();
+  return { valid: () => pwValid(pw.value) && conf.value === pw.value };
+}
+
+/** Datalist alamat Indonesia (dipakai di semua form alamat). */
+function datalistHTML() {
+  return `
+    <datalist id="dl-provinces">${ID_PROVINCES.map(p => `<option value="${p}">`).join("")}</datalist>
+    <datalist id="dl-cities">${ID_CITIES.map(c => `<option value="${c}">`).join("")}</datalist>`;
+}
+

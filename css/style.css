@@ -430,11 +430,95 @@ textarea.input { resize: vertical; }
 
 /* ---------------------------------------------------------------- Desktop tweaks */
 @media (min-width: 900px) {
-  .page { padding-bottom: 40px; }
-  .bottomnav {
-    top: 56px; bottom: auto; left: 50%; transform: translateX(-50%);
-    border-radius: 999px; border: 1px solid var(--line);
-    padding: 4px 10px; width: auto;
-  }
+  .page { padding-bottom: 90px; }
   .chat-room { height: calc(100vh - 120px); }
+  .topbar-inner { padding: 8px 16px; }
+  .brand { font-size: .9rem; }
 }
+
+/* ---------------------------------------------------------------- Tambahan rev. 2 */
+
+/* Password field + toggle mata + rules live */
+.pw-wrap { position: relative; display: flex; }
+.pw-wrap .input { padding-right: 42px; }
+.pw-eye {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  border: none; background: none; font-size: 1rem; cursor: pointer; padding: 4px 8px; border-radius: 8px;
+}
+.pw-eye:hover { background: #f1f2f6; }
+.pw-rules { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.pw-rules li { font-size: .68rem; color: var(--ink-soft); font-weight: 600; }
+.pw-rules li::before { content: "○ "; }
+.pw-rules li.ok { color: var(--ok); }
+.pw-rules li.ok::before { content: "✓ "; }
+[data-pwmsg] { display: block; min-height: 1em; }
+[data-pwmsg]:empty { display: none; }
+
+/* Phone dengan kode negara */
+.phone-wrap { display: flex; gap: 8px; }
+.phone-wrap .ccode { width: 108px; flex-shrink: 0; }
+.input.sm { width: 72px; padding: 6px 8px; font-size: .8rem; }
+
+/* Hero beranda pendonor (gaya mobile app) */
+.mobile-hero {
+  background: linear-gradient(150deg, #b71c1c, #d32f2f 55%, #e85454);
+  color: #fff; border-radius: 20px; padding: 20px;
+  margin-bottom: 14px; box-shadow: 0 10px 30px rgba(183, 28, 28, .35);
+}
+.mh-top { display: flex; align-items: center; gap: 12px; }
+.mh-avatar {
+  width: 52px; height: 52px; border-radius: 50%; background: rgba(255,255,255,.2);
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 1.1rem;
+  border: 2px solid rgba(255,255,255,.5);
+}
+.mh-greet { flex: 1; display: flex; flex-direction: column; }
+.mh-greet small { opacity: .85; }
+.mh-greet strong { font-size: 1.05rem; }
+.mobile-hero .chip { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.3); color: #fff; }
+.mobile-hero .chip-ok { background: rgba(22,163,74,.35); border-color: rgba(255,255,255,.4); color: #d8ffe4; }
+.mobile-hero .chip-danger { background: rgba(255,255,255,.9); color: var(--urgent); }
+.mobile-hero .chip-warn { background: rgba(217,119,6,.4); border-color: rgba(255,255,255,.4); color: #ffe9c4; }
+.mh-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.mh-stat { background: rgba(255,255,255,.14); border-radius: 12px; padding: 8px 10px; }
+.mh-stat small { display: block; font-size: .68rem; opacity: .85; }
+.mh-stat strong { font-size: .9rem; }
+.elig-detail {
+  margin: 10px 0 0; font-size: .75rem; background: rgba(255,255,255,.15);
+  padding: 8px 10px; border-radius: 10px;
+}
+
+/* Stok RS dengan batas min/maks */
+.stock-item { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.stock-label { display: flex; flex-direction: column; gap: 6px; }
+.stock-range { display: flex; gap: 6px; }
+.stock-range label { font-size: .68rem; color: var(--ink-soft); display: flex; align-items: center; gap: 4px; }
+.stock-count { display: flex; align-items: center; gap: 10px; }
+.stock-tag { font-size: .66rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.stock-tag.low { background: var(--amber-soft); color: var(--amber); }
+.stock-tag.high { background: var(--primary-soft); color: var(--urgent); }
+.stock-tag.ok { background: var(--ok-soft); color: var(--ok); }
+.stock-item.warn-low { outline: 2px solid var(--amber); }
+.stock-item.warn-high { outline: 2px solid var(--urgent); }
+
+/* Chat: tombol mulai chat & tools pesan */
+.chat-item.as-btn {
+  width: 100%; background: #fff; border: 1px solid var(--line); cursor: pointer;
+  text-align: left; font-family: inherit;
+}
+.chat-item.as-btn:hover { border-color: var(--primary); }
+.msg-tools { position: absolute; top: -14px; right: 4px; display: flex; gap: 4px; opacity: 0; }
+.msg:hover .msg-tools { opacity: 1; }
+.msg-tools button {
+  border: none; background: #fff; border-radius: 8px; padding: 2px 6px; cursor: pointer;
+  font-size: .75rem; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+}
+.msg.mine { position: relative; }
+.msg { position: relative; }
+
+/* Map controls */
+.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.map-controls .switch { margin-left: auto; }
+.mc-track small { font-size: .72rem; }
+
+/* history move hint */
+.hist .req-top { justify-content: flex-start; gap: 8px; }

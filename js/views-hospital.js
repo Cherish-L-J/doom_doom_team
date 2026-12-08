@@ -23,20 +23,19 @@ registerRoute("hospital", (view) => {
 
     <div class="action-row wrap">
       <a class="btn btn-primary" href="#/hospital/create">🚨 Siarkan Permintaan Darurat</a>
-      <a class="btn btn-outline" href="#/hospital/scan">📷 Scan QR Pendonor</a>
     </div>
-
-    <section>
-      <div class="section-head"><h3>📦 Stok Darah</h3><small class="muted">Perbarui jumlah kantong & tandai golongan yang butuh pendonor</small></div>
-      <div class="card"><div class="card-inner">
-        <div class="stock-grid" id="stock-grid"></div>
-        <button class="btn btn-primary" id="save-stock">Simpan Stok</button>
-      </div></div>
-    </section>
 
     <section>
       <div class="section-head"><h3>🚨 Siaran Darurat Aktif</h3></div>
       <div id="my-requests" class="feed"></div>
+    </section>
+
+    <section>
+      <div class="section-head"><h3>📦 Stok Darah</h3><small class="muted">Jumlah kantong + batas minimal/maksimal per golongan</small></div>
+      <div class="card"><div class="card-inner">
+        <div class="stock-grid" id="stock-grid"></div>
+        <button class="btn btn-primary" id="save-stock">Simpan Stok</button>
+      </div></div>
     </section>
   `;
 
@@ -45,22 +44,51 @@ registerRoute("hospital", (view) => {
   function renderStock(hospUser) {
     const stock = hospUser.stock || {};
     const status = hospUser.stock_status || {};
+    const min = hospUser.stock_min || {};
+    const max = hospUser.stock_max || {};
     stockGrid.innerHTML = BLOOD_TYPES.map(b => `
-      <div class="stock-item">
-        <span class="blood-pill ${b.replace("+","pos").replace("-","neg")}">${b}</span>
-        <input class="input stock-val" data-b="${b}" type="number" min="0" value="${stock[b] != null ? stock[b] : 0}">
-        <label class="switch"><input type="checkbox" data-b="${b}" ${status[b] ? "checked" : ""}><i></i><small>butuh donor</small></label>
+      <div class="stock-item" data-b="${b}">
+        <div class="stock-label">
+          <span class="blood-pill ${b.replace("+","pos").replace("-","neg")}">${b}</span>
+          <div class="stock-range">
+            <label>min <input class="input sm" data-min="${b}" type="number" min="0" value="${min[b] != null ? min[b] : 5}"></label>
+            <label>maks <input class="input sm" data-max="${b}" type="number" min="1" value="${max[b] != null ? max[b] : 30}"></label>
+          </div>
+        </div>
+        <div class="stock-count">
+          <input class="input stock-val" data-b="${b}" type="number" min="0" value="${stock[b] != null ? stock[b] : 0}">
+          <label class="switch"><input type="checkbox" data-b="${b}" ${status[b] ? "checked" : ""}><i></i><small>butuh donor</small></label>
+        </div>
       </div>`).join("");
+    updateStockWarnings();
   }
+
+  function updateStockWarnings() {
+    stockGrid.querySelectorAll(".stock-item").forEach(item => {
+      const b = item.dataset.b;
+      const val = +item.querySelector(".stock-val").value || 0;
+      const min = +item.querySelector("[data-min]").value || 0;
+      const max = +item.querySelector("[data-max]").value || 1;
+      let tag = item.querySelector(".stock-tag");
+      if (!tag) { tag = document.createElement("span"); tag.className = "stock-tag"; item.querySelector(".stock-count").appendChild(tag); }
+      if (val < min) { tag.textContent = `⚠️ di bawah batas minimal (${min})`; tag.className = "stock-tag low"; item.classList.add("warn-low"); item.classList.remove("warn-high"); }
+      else if (val >= max) { tag.textContent = `⛔ sudah penuh (maks ${max})`; tag.className = "stock-tag high"; item.classList.add("warn-high"); item.classList.remove("warn-low"); }
+      else { tag.textContent = `✓ aman`; tag.className = "stock-tag ok"; item.classList.remove("warn-low", "warn-high"); }
+    });
+  }
+  stockGrid.addEventListener("input", updateStockWarnings);
+
   renderStock(App.profile);
 
   page.querySelector("#save-stock").onclick = async () => {
-    const stock = {}, needs = {};
+    const stock = {}, needs = {}, mins = {}, maxs = {};
     stockGrid.querySelectorAll(".stock-val").forEach(i => stock[i.dataset.b] = String(i.value));
     stockGrid.querySelectorAll(".switch input").forEach(i => needs[i.dataset.b] = i.checked);
+    stockGrid.querySelectorAll("[data-min]").forEach(i => mins[i.dataset.b] = +i.value || 0);
+    stockGrid.querySelectorAll("[data-max]").forEach(i => maxs[i.dataset.b] = +i.value || 1);
     const verified = String(App.profile.isVerified).toLowerCase() === "true";
-    await db.ref("Users/" + uid).update({ stock, stock_status: needs });
-    // sinkronkan normal_broadcasts
+    await db.ref("Users/" + uid).update({ stock, stock_status: needs, stock_min: mins, stock_max: maxs });
+    // sinkronkan normal_broadcasts — tandai golongan di bawah batas minimal otomatis
     const anyNeed = Object.values(needs).some(v => v);
     if (verified && anyNeed) {
       await db.ref("normal_broadcasts/" + uid).set({
@@ -73,7 +101,7 @@ registerRoute("hospital", (view) => {
       await db.ref("normal_broadcasts/" + uid).remove();
       toast("Stok tersimpan" + (!verified ? " (siaran rutin butuh akun terverifikasi)" : ""), "success");
     }
-    renderStock({ ...App.profile, stock, stock_status: needs });
+    renderStock({ ...App.profile, stock, stock_status: needs, stock_min: mins, stock_max: maxs });
   };
 
   onValue(db.ref("emergency_requests").orderByChild("hospitalId").equalTo(uid), (snap) => {
@@ -88,12 +116,50 @@ registerRoute("hospital", (view) => {
         </div>
         <div class="req-main">
           <strong>${esc(r.message || "Permintaan darurat")}</strong>
-          <small class="muted">${fmtDate(r.timestamp)} · ${fmtTime(r.timestamp)}</small>
+          <small class="muted">${fmtDate(r.timestamp)} · ${fmtTime(r.timestamp)} · pendonor berjalan: ${r.donorOnWayCount || 0}</small>
           ${urgencyBadge(r.urgency)} ${statusBadge(r.status)}
         </div>
         ${r.status === "ACTIVE" ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Kelola Pelamar</a>` : ""}
       </div>`).join("")
       : `<div class="empty">Belum ada siaran aktif.</div>`;
+  });
+});
+
+// ---------------------------------------------------------------- RIWAYAT DONASI MASUK (RS)
+registerRoute("hospital/history", (view) => {
+  const page = renderShell(view);
+  const myName = App.profile.name;
+  page.innerHTML = `
+    <div class="section-head"><h3>📜 Riwayat Donasi Masuk</h3><small class="muted">Pendonor yang menyelesaikan donasi di ${esc(myName)}</small></div>
+    <div id="h-hist" class="feed"></div>`;
+
+  onValue(db.ref("/"), (snap) => {
+    const root = snap.val() || {};
+    const checkins = root.checkins || {};
+    const donorHistory = root.donorHistory || {};
+    const users = root.Users || {};
+    const rows = [];
+    for (const dUid in donorHistory) {
+      for (const [k, h] of Object.entries(donorHistory[dUid])) {
+        const donor = users[dUid] || {};
+        if (h.hospitalName === myName || (checkins[dUid] && checkins[dUid].hospitalId === App.user.uid)) {
+          rows.push({ ...h, donorName: donor.name || h.donorName || dUid.slice(0, 8), donorUid: dUid });
+        }
+      }
+    }
+    rows.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    page.querySelector("#h-hist").innerHTML = rows.length ? rows.map(r => `
+      <div class="req-card hist">
+        <div class="req-top">
+          <strong>🩸 ${esc(r.donorName)}</strong>
+          ${statusBadge(r.status || "BERHASIL")}
+        </div>
+        <div class="req-main">
+          <small class="muted">${esc(r.date || "-")} · tiba ${esc(r.arriveTime || "-")} · Gol. ${esc(r.bloodType || "-")}</small>
+          ${r.rejectionReason ? `<p class="req-msg danger">${esc(r.rejectionReason)}</p>` : ""}
+        </div>
+      </div>`).join("")
+      : `<div class="empty">Belum ada donasi selesai yang tercatat atas nama rumah sakit Anda.</div>`;
   });
 });
 
