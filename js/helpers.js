@@ -1,0 +1,292 @@
+// Helper bersama: kompatibilitas darah, kelayakan donor, util format, geolokasi, QR, peta.
+
+// ---------------------------------------------------------------- Matrix ABO/Rh
+const BloodCompatibility = (() => {
+  const MATRIX = {
+    "O-": ["O-","O+","A-","A+","B-","B+","AB-","AB+"],
+    "O+": ["O+","A+","B+","AB+"],
+    "A-": ["A-","A+","AB-","AB+"],
+    "A+": ["A+","AB+"],
+    "B-": ["B-","B+","AB-","AB+"],
+    "B+": ["B+","AB+"],
+    "AB-": ["AB-","AB+"],
+    "AB+": ["AB+"]
+  };
+  return {
+    canDonateTo(donor, recipient) {
+      const list = MATRIX[donor];
+      return !!(list && list.includes(recipient));
+    },
+    donorsFor(recipient) {
+      return BLOOD_TYPES.filter(d => this.canDonateTo(d, recipient));
+    },
+    hospitalNeedsDonor(donorBlood, neededList) {
+      return neededList.some(t => this.canDonateTo(donorBlood, t));
+    }
+  };
+})();
+
+// ---------------------------------------------------------------- Kelayakan donor
+const DonorEligibility = (() => {
+  function parseFlexibleDate(raw) {
+    if (!raw) return null;
+    const clean = String(raw).trim();
+    if (!clean || clean === "-" || clean.toLowerCase() === "belum pernah donor") return null;
+    // dd MMM yyyy (Indonesia & Inggris), dd/MM/yyyy, yyyy-MM-dd, dd-MM-yyyy
+    const months = { jan:0, feb:1, mar:2, apr:3, mei:4, may:4, jun:5, jul:6, agu:7, aug:7, sep:8, okt:9, oct:9, nov:10, des:11, dec:11 };
+    let m = clean.match(/^(\d{1,2})[ \-\/]([A-Za-z]+)[ \-\/](\d{4})$/);
+    if (m) {
+      const mi = months[m[2].slice(0, 3).toLowerCase()];
+      if (mi !== undefined) return new Date(+m[3], mi, +m[1]);
+    }
+    m = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+    m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+    return null;
+  }
+
+  function parseNumeric(val) {
+    if (val == null) return -1;
+    if (typeof val === "number") return val;
+    const s = String(val).replace(/[^0-9.,]/g, "").replace(",", ".");
+    if (!s) return -1;
+    const n = parseFloat(s);
+    return isNaN(n) ? -1 : n;
+  }
+
+  function extractAge(user, now) {
+    if (user.age && +user.age > 0) return Math.floor(+user.age);
+    const dobRaw = user.birthDate || user.dob;
+    const d = parseFlexibleDate(dobRaw);
+    if (d) {
+      let age = now.getFullYear() - d.getFullYear();
+      const md = now.getMonth() - d.getMonth();
+      if (md < 0 || (md === 0 && now.getDate() < d.getDate())) age--;
+      return age;
+    }
+    return 0;
+  }
+
+  /**
+   * evaluate(usersRoot, uid) — usersRoot: snapshot value dari /Users
+   * Mengikuti DonorEligibilityHelper.java (7 kriteria).
+   */
+  function evaluate(users, donorHistory, uid) {
+    const user = (users || {})[uid] || {};
+    const now = new Date();
+
+    // 1. Penangguhan pasca gagal checkup RS (24 jam)
+    const deferralUntil = user.offlineDeferralUntil;
+    if (deferralUntil && deferralUntil > Date.now()) {
+      const until = fmtDateTime(deferralUntil);
+      const reason = user.offlineDeferralReason
+        ? `${user.offlineDeferralReason}. Dapat mencoba kembali setelah ${until}.`
+        : `Belum lolos pemeriksaan fisik RS. Dapat mencoba kembali setelah ${until}.`;
+      return { eligible: false, badge: "Tidak layak", reason };
+    }
+
+    // 2. Jeda minimal 2 bulan + 1 hari sejak donor terakhir
+    const lastDonDate = parseFlexibleDate(user.lastDonationDate);
+    if (lastDonDate) {
+      const minNext = new Date(lastDonDate);
+      minNext.setMonth(minNext.getMonth() + 2);
+      minNext.setDate(minNext.getDate() + 1);
+      minNext.setHours(0, 0, 0, 0);
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      if (today < minNext) {
+        return {
+          eligible: false, badge: "Tidak layak",
+          reason: `Jeda minimal 2 bulan sejak donor terakhir (${user.lastDonationDate}) belum terpenuhi. Baru layak donor mulai ${fmtDate(minNext.getTime())}.`
+        };
+      }
+    }
+
+    // 3. Berat minimal 45 kg
+    const weightKg = parseNumeric(user.weight);
+    if (weightKg > 0 && weightKg < 45) {
+      return { eligible: false, badge: "Tidak layak", reason: `Berat badan Anda (${weightKg} kg) di bawah batas minimal donor darah (45 kg).` };
+    }
+
+    // 4. Tinggi minimal 145 cm & IMT >= 17
+    const heightCm = parseNumeric(user.height);
+    if (heightCm > 0 && heightCm < 145) {
+      return { eligible: false, badge: "Tidak layak", reason: `Tinggi badan Anda (${heightCm} cm) di bawah batas minimal donor darah (145 cm).` };
+    }
+    if (weightKg > 0 && heightCm >= 145) {
+      const bmi = weightKg / Math.pow(heightCm / 100, 2);
+      if (bmi < 17) {
+        return { eligible: false, badge: "Tidak layak", reason: `Indeks Massa Tubuh (IMT ${bmi.toFixed(1)}) terlalu rendah untuk keamanan volume pengambilan darah.` };
+      }
+    }
+
+    // 5. Usia 17–60 tahun
+    const age = extractAge(user, now);
+    if (age > 0 && (age < 17 || age > 60)) {
+      return { eligible: false, badge: "Tidak layak", reason: `Usia pendonor (${age} tahun) berada di luar rentang syarat medis (17–60 tahun).` };
+    }
+
+    // 6. Maksimal 5x donor dalam 365 hari terakhir
+    const hist = (donorHistory || {})[uid] || {};
+    const oneYearAgo = Date.now() - 365 * 24 * 3600 * 1000;
+    let countLastYear = 0;
+    for (const k in hist) {
+      if (hist[k].timestamp >= oneYearAgo) countLastYear++;
+    }
+    if (countLastYear >= 5) {
+      return { eligible: false, badge: "Tidak layak", reason: "Anda telah mencapai batas maksimal 5 kali donor darah dalam 12 bulan terakhir." };
+    }
+
+    // 7. Verifikasi akun
+    if (String(user.isVerified).toLowerCase() === "false") {
+      return { eligible: false, badge: "Tidak layak", reason: "Akun pendonor Anda belum terverifikasi." };
+    }
+
+    return { eligible: true, badge: "Layak donor", reason: "Memenuhi seluruh kriteria donor darah." };
+  }
+
+  return { evaluate, parseFlexibleDate, parseNumeric, extractAge };
+})();
+
+// ---------------------------------------------------------------- Util umum
+const MONTHS_ID = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+
+function fmtDate(ts) {
+  const d = new Date(ts);
+  return `${String(d.getDate()).padStart(2, "0")} ${MONTHS_ID[d.getMonth()]} ${d.getFullYear()}`;
+}
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function fmtDateTime(ts) { return `${fmtDate(ts)}, ${fmtTime(ts)}`; }
+function fmtAgo(ts) {
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 60) return "baru saja";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} menit lalu`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} jam lalu`;
+  return `${Math.floor(h / 24)} hari lalu`;
+}
+function fmtElapsed(ts) {
+  let s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  const h = String(Math.floor(s / 3600)).padStart(2, "0");
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${h}:${m}:${ss}`;
+}
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function roomIdFor(a, b) {
+  return a < b ? `${a}_${b}` : `${b}_${a}`;
+}
+function haversineKm(la1, lo1, la2, lo2) {
+  const R = 6371;
+  const dLa = (la2 - la1) * Math.PI / 180;
+  const dLo = (lo2 - lo1) * Math.PI / 180;
+  const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * Math.PI / 180) * Math.cos(la2 * Math.PI / 180) * Math.sin(dLo / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// Rescale + encode foto KYC ke Base64 JPEG (maks lebar 480px, kualitas 70%) —
+// format sama dengan encodeBitmapToBase64 di aplikasi Android.
+function fileToScaledBase64(file, maxWidth = 480) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const w = Math.min(maxWidth, img.width);
+        const h = Math.max(1, Math.round(img.height * (w / img.width)));
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.7).split(",")[1]);
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// ---------------------------------------------------------------- Geolokasi
+function getCurrentPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("Geolokasi tidak didukung browser"));
+    navigator.geolocation.getCurrentPosition(
+      p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      e => reject(e), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
+    );
+  });
+}
+
+// ---------------------------------------------------------------- QR
+function renderQR(container, text, size = 260) {
+  container.innerHTML = "";
+  const holder = document.createElement("div");
+  holder.style.cssText = `background:#fff;padding:12px;border-radius:12px;display:inline-block`;
+  container.appendChild(holder);
+  new QRCode(holder, { text, width: size, height: size, correctLevel: QRCode.CorrectLevel.M });
+}
+
+// Scanner QR via kamera (jsQR). Mengembalikan fungsi stop().
+function startQrScanner(videoEl, onDetect, onError) {
+  let stream = null, raf = 0, stopped = false;
+  (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    } catch (e) {
+      if (onError) onError(e);
+      return;
+    }
+    videoEl.srcObject = stream;
+    videoEl.setAttribute("playsinline", "true");
+    await videoEl.play();
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const tick = () => {
+      if (stopped) return;
+      if (videoEl.readyState === videoEl.HAVE_ENOUGH_DATA) {
+        canvas.width = videoEl.videoWidth;
+        canvas.height = videoEl.videoHeight;
+        ctx.drawImage(videoEl, 0, 0);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+        if (code && code.data) { onDetect(code.data); }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  })();
+  return () => { stopped = true; cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); };
+}
+
+// ---------------------------------------------------------------- OSRM routing (gratis)
+async function fetchRoute(startLat, startLng, endLat, endLng) {
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${startLng},${startLat};${endLng},${endLat}?overview=full&geometries=geojson`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.routes && data.routes.length) {
+      const r = data.routes[0];
+      return { meters: r.distance, seconds: r.duration, coords: r.geometry.coordinates.map(c => [c[1], c[0]]) };
+    }
+  } catch (e) { /* fallback garis lurus */ }
+  return {
+    meters: haversineKm(startLat, startLng, endLat, endLng) * 1000,
+    seconds: haversineKm(startLat, startLng, endLat, endLng) * 3600 / 40,
+    coords: [[startLat, startLng], [endLat, endLng]]
+  };
+}
+
+function fmtEta(seconds) {
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `${m} menit`;
+  return `${Math.floor(m / 60)} jam ${m % 60} menit`;
+}
