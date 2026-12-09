@@ -7,6 +7,7 @@ registerRoute("home", (view) => {
   const page = renderShell(view);
   const uid = App.user.uid;
 
+<<<<<<< HEAD
   // Update lokasi live pendonor
   getCurrentPosition().then(pushDonorLocation).catch(() => {});
 
@@ -15,6 +16,33 @@ registerRoute("home", (view) => {
       <h2>Halo, ${esc(App.profile.name.split(" ")[0])} 👋</h2>
       <p>Hubungkan pendonor dengan rumah sakit yang membutuhkan — cepat, aman, terverifikasi.</p>
       <div class="chip-row" id="elig-chips"></div>
+=======
+  // Update lokasi live pendonor (pengganti LocationTrackingService)
+  getCurrentPosition().then(pos => {
+    db.ref("available_donors/" + uid).update({
+      name: App.profile.name, bloodType: App.profile.bloodType,
+      lat: pos.lat, lng: pos.lng, updatedAt: Date.now(),
+    });
+  }).catch(() => {});
+
+  page.innerHTML = `
+    <section class="mobile-hero">
+      <div class="mh-top">
+        <div class="mh-avatar">${esc(initials(App.profile.name))}</div>
+        <div class="mh-greet">
+          <small>Selamat datang kembali,</small>
+          <strong>${esc(App.profile.name)}</strong>
+        </div>
+        <span class="blood-pill sm ${String(App.profile.bloodType || "").replace("+","pos").replace("-","neg")}">${esc(App.profile.bloodType || "-")}</span>
+      </div>
+      <div class="chip-row" id="elig-chips"></div>
+      <div class="mh-stats">
+        <div class="mh-stat"><small>Total Donor</small><strong id="mh-total">${App.profile.totalDonation || 0}×</strong></div>
+        <div class="mh-stat"><small>Donor Terakhir</small><strong>${esc(App.profile.lastDonationDate || "-")}</strong></div>
+        <div class="mh-stat"><small>Donor Berjalan</small><strong id="mh-onway">—</strong></div>
+      </div>
+      <p class="elig-detail" id="elig-detail" style="display:none"></p>
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     </section>
 
     <section class="card" id="ongoing-card" style="display:none"></section>
@@ -33,6 +61,7 @@ registerRoute("home", (view) => {
   // Kelayakan + chip status
   const refreshChips = (users, donorHistory) => {
     const e = DonorEligibility.evaluate(users, donorHistory, uid);
+<<<<<<< HEAD
     document.getElementById("elig-chips").innerHTML = `
       <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}</span>
       <span class="chip">🩸 ${esc(App.profile.bloodType || "-")}</span>
@@ -40,6 +69,15 @@ registerRoute("home", (view) => {
       <span class="chip">Terakhir: ${esc(App.profile.lastDonationDate || "-")}</span>
       ${String(App.profile.isVerified).toLowerCase() === "true" ? '<span class="chip chip-ok">✓ Terverifikasi KYC</span>' : `<span class="chip chip-warn">⏳ Menunggu KYC</span>`}
     `;
+=======
+    const verified = String(App.profile.isVerified).toLowerCase() === "true";
+    document.getElementById("elig-chips").innerHTML = `
+      <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}</span>
+      ${verified ? '<span class="chip chip-ok">✓ Terverifikasi KYC</span>' : `<span class="chip chip-warn">⏳ Menunggu KYC</span>`}
+    `;
+    const detail = document.getElementById("elig-detail");
+    if (!e.eligible) { detail.style.display = ""; detail.textContent = e.reason; }
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     return e;
   };
 
@@ -52,6 +90,7 @@ registerRoute("home", (view) => {
     const elig = refreshChips(root.Users || {}, root.donorHistory || {});
 
     // Ongoing donation (aplikasi aktif pendonor)
+<<<<<<< HEAD
     let ongoing = null, ongoingReqId = null;
     const applicants = root.applicants || {};
     for (const reqId in applicants) {
@@ -60,6 +99,25 @@ registerRoute("home", (view) => {
         ongoing = a; ongoingReqId = reqId; break;
       }
     }
+=======
+    let ongoing = null, ongoingReqId = null, onWayTotal = 0;
+    const applicants = root.applicants || {};
+    const reqs = root.emergency_requests || {};
+    for (const reqId in applicants) {
+      for (const dUid in applicants[reqId]) {
+        const a = applicants[reqId][dUid];
+        if (dUid === uid && ["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
+          ongoing = a; ongoingReqId = reqId; break;
+        }
+      }
+    }
+    for (const rId in reqs) onWayTotal += reqs[rId].donorOnWayCount || 0;
+    const onwayEl = document.getElementById("mh-onway");
+    if (onwayEl) onwayEl.textContent = onWayTotal;
+    const totalEl = document.getElementById("mh-total");
+    if (totalEl && App.profile.totalDonation != null) totalEl.textContent = App.profile.totalDonation + "×";
+
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     const oc = page.querySelector("#ongoing-card");
     if (ongoing && ongoingReqId) {
       oc.style.display = "";
@@ -79,11 +137,18 @@ registerRoute("home", (view) => {
     } else oc.style.display = "none";
 
     // Feed darurat
+<<<<<<< HEAD
     const reqs = root.emergency_requests || {};
     const list = Object.entries(reqs)
       .filter(([id, r]) => r.status === "ACTIVE" && BloodCompatibility.canDonateTo(bloodType, r.bloodType))
       .sort((a, b) => (a[1].urgencyLevel || 3) - (b[1].urgencyLevel || 3) || (b[1].timestamp || 0) - (a[1].timestamp || 0));
     page.querySelector("#feed-count").textContent = list.length ? `${list.length} permintaan cocok dengan golongan Anda` : "";
+=======
+    const list = Object.entries(reqs)
+      .filter(([id, r]) => r.status === "ACTIVE" && BloodCompatibility.canDonateTo(bloodType, r.bloodType))
+      .sort((a, b) => (a[1].urgencyLevel || 3) - (b[1].urgencyLevel || 3) || (b[1].timestamp || 0) - (a[1].timestamp || 0));
+    page.querySelector("#feed-count").textContent = list.length ? `${list.length} cocok dengan golongan Anda` : "";
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     feedEl.innerHTML = list.length ? list.map(([id, r]) => `
       <a class="req-card ${r.urgency}" href="#/request/${id}">
         <div class="req-top">
@@ -103,12 +168,17 @@ registerRoute("home", (view) => {
       </a>`).join("")
       : `<div class="empty">🌾 Belum ada permintaan darurat yang cocok dengan golongan darah Anda. Coba lagi nanti.</div>`;
 
+<<<<<<< HEAD
     // Siaran biasa (normal_broadcasts) — interaktif: detail, chat RS, & rute ke RS
+=======
+    // Siaran biasa (normal_broadcasts) — bisa diklik: rute & chat
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     const nb = root.normal_broadcasts || {};
     const nbEl = page.querySelector("#normal-broadcasts");
     const nbList = Object.entries(nb).filter(([, b]) => b.status === "ACTIVE");
     nbEl.innerHTML = nbList.length ? `
       <section>
+<<<<<<< HEAD
         <div class="section-head"><h3>🏥 Butuh Stok Darah Rutin</h3><small class="muted">${nbList.length} RS aktif</small></div>
         <div class="grid2-cards">
           ${nbList.map(([id, b]) => {
@@ -130,12 +200,29 @@ registerRoute("home", (view) => {
                   <a class="btn btn-sm btn-primary" href="#/chat/${chatRoom}">💬 Chat RS</a>
                   <a class="btn btn-sm btn-outline" href="#/map?hospital=${hospId}">🗺️ Rute</a>
                   <button type="button" class="btn btn-sm btn-ghost nb-detail-btn" data-hosp="${esc(hospId)}" data-nb="${esc(id)}">Detail</button>
+=======
+        <div class="section-head"><h3>🏥 Butuh Stok Darah Rutin</h3></div>
+        <div class="grid2-cards">
+          ${nbList.map(([id, b]) => {
+            const needed = BLOOD_TYPES.filter(t => (b.needs || {})[t]);
+            const match = BloodCompatibility.hospitalNeedsDonor(bloodType, needed);
+            return `<div class="card nb-card ${match ? "match" : ""}">
+              <div class="card-inner">
+                <strong>${esc(b.hospitalName)}</strong>
+                <small class="muted">${esc(b.locationLabel || "")}</small>
+                <div class="chip-row">${needed.map(t => `<span class="blood-pill sm ${t.replace("+","pos").replace("-","neg")}">${t}</span>`).join("")}</div>
+                ${match ? '<span class="badge badge-ok">Golongan Anda cocok</span>' : '<span class="muted">Golongan Anda belum dibutuhkan</span>'}
+                <div class="action-row">
+                  <a class="btn btn-sm btn-outline" href="#/map?hospital=${esc(b.hospitalId || id)}">🗺️ Rute ke RS</a>
+                  <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(uid, b.hospitalId || id)}">💬 Chat RS</a>
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
                 </div>
               </div>
             </div>`;
           }).join("")}
         </div>
       </section>` : "";
+<<<<<<< HEAD
 
     nbEl.querySelectorAll(".nb-card").forEach(card => {
       card.addEventListener("click", (e) => {
@@ -166,6 +253,8 @@ registerRoute("home", (view) => {
         });
       });
     });
+=======
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
   }, () => toast("Gagal memuat data", "error"));
 });
 
@@ -528,6 +617,7 @@ registerRoute("result", (view, params) => {
   });
 });
 
+<<<<<<< HEAD
 // ---------------------------------------------------------------- RIWAYAT & PROFIL TERPADU
 registerRoute("history", (view) => renderProfileView(view, { focusHistory: true }));
 registerRoute("profile", (view) => renderProfileView(view, { focusHistory: false }));
@@ -899,10 +989,156 @@ function toggleEditProfileForm(container, uid, p, onSaved) {
         <div class="action-row">
           <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
           <button type="button" class="btn btn-ghost" id="ep-cancel">Batal</button>
+=======
+// ---------------------------------------------------------------- RIWAYAT
+registerRoute("history", (view) => {
+  const uid = App.user.uid;
+  const page = renderShell(view);
+  page.innerHTML = `
+    <div class="section-head"><h3>📜 Riwayat Donasi</h3></div>
+    <div id="hist-list" class="feed"></div>`;
+
+  onValue(db.ref("/"), (snap) => {
+    const root = snap.val() || {};
+    const hist = (root.donorHistory || {})[uid] || {};
+    const applicants = root.applicants || {};
+    const inProgress = [];
+    for (const reqId in applicants) {
+      const a = applicants[reqId][uid];
+      if (a && ["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
+        inProgress.push({ key: "req-" + reqId, v: { hospitalName: a.hospitalName, bloodType: a.bloodType, date: fmtDate(a.applyTime), arriveTime: "-", timestamp: a.applyTime, status: "PENDING", inProgress: true, requestId: reqId } });
+      }
+    }
+    const items = Object.entries(hist)
+      .map(([k, v]) => ({ key: k, v }))
+      .concat(inProgress)
+      .sort((a, b) => (b.v.timestamp || 0) - (a.v.timestamp || 0));
+
+    page.querySelector("#hist-list").innerHTML = items.length ? items.map(({ key, v }) => `
+      <div class="req-card hist">
+        <div class="req-top">
+          <strong>${esc(v.hospitalName || "-")}</strong>
+          ${v.inProgress ? statusBadge("PENDING") : statusBadge(v.status || "BERHASIL")}
+        </div>
+        <div class="req-main">
+          <small class="muted">${esc(v.date || "-")} · ${esc(v.arriveTime || "-")} · Gol. ${esc(v.bloodType || "-")}</small>
+          ${v.rejectionReason ? `<p class="req-msg danger">${esc(v.rejectionReason)}</p>` : ""}
+        </div>
+        ${v.inProgress ? `<a class="btn btn-sm btn-outline" href="#/ticket/${v.requestId}">Buka</a>` : ""}
+      </div>`).join("")
+      : `<div class="empty">Belum ada riwayat donasi. Donasi pertama Anda menanti! 🩸</div>`;
+  });
+});
+
+// ---------------------------------------------------------------- PROFIL (semua peran) + EDIT
+registerRoute("profile", (view) => {
+  const uid = App.user.uid;
+  const page = renderShell(view);
+  const p = App.profile;
+  const role = p.role;
+
+  page.innerHTML = `
+    ${datalistHTML()}
+    <div class="card"><div class="card-inner">
+      <div class="profile-head">
+        <div class="avatar big">${esc(initials(p.name))}</div>
+        <div>
+          <h3>${esc(p.name)}</h3>
+          <p class="muted">${esc(p.email || "")} · ${roleLabel(role)}</p>
+          ${String(p.isVerified).toLowerCase() === "true"
+            ? '<span class="badge badge-ok">✓ LULUS VERIFIKASI KYC</span>'
+            : String(p.isVerified).toLowerCase() === "rejected"
+            ? '<span class="badge badge-urgent">✕ KYC DITOLAK</span>'
+            : '<span class="badge badge-mid">⏳ Menunggu verifikasi KYC</span>'}
+        </div>
+      </div>
+      <div class="profile-grid" id="pg"></div>
+      <div class="action-row wrap">
+        <button class="btn btn-outline" id="pf-edit">✏️ Edit Profil</button>
+        ${role === "DONOR" ? `<a class="btn btn-outline" href="#/history">📜 Riwayat Donasi</a>` : ""}
+        ${role !== "ADMIN" ? `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>` : ""}
+        ${role === "HOSPITAL" ? `<a class="btn btn-outline" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>` : ""}
+        <button class="btn btn-danger" id="pf-logout">Keluar</button>
+      </div>
+    </div></div>
+    <div id="pf-edit-area"></div>`;
+
+  renderProfileFields(page, p, role);
+
+  page.querySelector("#pf-logout").onclick = async () => {
+    if (!await confirmDialog("Keluar dari akun?", "Anda akan diminta login kembali untuk mengakses aplikasi.", "Ya, Keluar")) return;
+    if (App.profileRef) App.profileRef.off("value", App.profileListener);
+    await auth.signOut(); App.user = null; App.profile = null; navigate("#/login", true);
+  };
+
+  page.querySelector("#pf-edit").onclick = () => renderEditProfile(page, role);
+});
+
+function renderProfileFields(page, p, role) {
+  const fields = role === "HOSPITAL"
+    ? [["Nama RS", p.name], ["Telepon", p.phone], ["Jam Operasional", `${p.openTime || "-"} – ${p.closeTime || "-"}`],
+       ["Alamat", [p.addressStreet, `RT ${p.addressRt || "-"}/RW ${p.addressRw || "-"}`, p.addressVillage, p.addressDistrict, p.addressCity, p.addressPostal].filter(Boolean).join(", ")],
+       ["No. Izin", p.licenseNumber || "-"]]
+    : role === "ADMIN"
+    ? [["Nama", p.name], ["Email", p.email], ["Peran", "Administrator Pusat"], ["Status", "Terverifikasi"]]
+    : [["Nama", p.name], ["Telepon", p.phone], ["Golongan Darah", p.bloodType],
+       ["TTL", `${p.birthPlace || "-"}, ${p.birthDate || "-"}`],
+       ["Tinggi / Berat", `${p.height || "-"} cm · ${p.weight || "-"} kg`],
+       ["Alamat", [p.addressStreet, p.addressVillage, p.addressDistrict, p.addressCity, p.addressPostal].filter(Boolean).join(", ") || "Kota belum diatur"],
+       ["Total Donasi", (p.totalDonation || 0) + " kali"],
+       ["Donor Terakhir", p.lastDonationDate || "-"]];
+
+  page.querySelector("#pg").innerHTML = fields.map(([k, v]) =>
+    `<div class="pfield"><small>${k}</small><strong>${esc(v || "-")}</strong></div>`).join("");
+}
+
+function renderEditProfile(page, role) {
+  const p = App.profile;
+  const area = page.querySelector("#pf-edit-area");
+  area.innerHTML = `
+    <div class="card"><div class="card-inner">
+      <h3>✏️ Edit Profil</h3>
+      <form id="ef" class="form">
+        <label class="field"><span>Nama</span>
+          <input class="input" id="e-name" value="${esc(p.name || "")}" placeholder="contoh: Budi Santoso" required></label>
+        <label class="field"><span>No. Telepon</span>
+          <div class="phone-wrap">
+            <select class="input ccode" id="e-cc"><option value="+62">🇮🇩 +62</option></select>
+            <input class="input" id="e-phone" value="${esc((p.phone || "").replace("+62", ""))}" placeholder="contoh: 812 3456 7890" required>
+          </div>
+          <small class="hint">Ketik tanpa awalan 0 / +62</small>
+        </label>
+        ${role === "DONOR" ? `
+          <div class="grid2">
+            <label class="field"><span>Tinggi (cm)</span>
+              <input class="input" id="e-height" type="number" min="100" max="230" value="${esc(p.height || "")}" placeholder="170" required></label>
+            <label class="field"><span>Berat (kg)</span>
+              <input class="input" id="e-weight" type="number" min="30" max="200" value="${esc(p.weight || "")}" placeholder="65" required></label>
+          </div>` : ""}
+        ${role === "HOSPITAL" ? `
+          <div class="grid2">
+            <label class="field"><span>Jam Buka</span><input class="input" id="e-open" type="time" value="${esc(p.openTime || "08:00")}"></label>
+            <label class="field"><span>Jam Tutup</span><input class="input" id="e-close" type="time" value="${esc(p.closeTime || "21:00")}"></label>
+          </div>` : ""}
+        <label class="field"><span>Alamat — Jalan</span>
+          <input class="input" id="e-street" value="${esc(p.addressStreet || "")}" placeholder="contoh: Jl. Asia Afrika No. 8"></label>
+        <div class="grid2">
+          <label class="field"><span>Kota / Kabupaten</span>
+            <input class="input" id="e-city" value="${esc(p.addressCity || "")}" placeholder="contoh: Bandung" list="dl-cities"></label>
+          <label class="field"><span>Kecamatan</span>
+            <input class="input" id="e-district" value="${esc(p.addressDistrict || "")}" placeholder="contoh: Kec. Cibeunying"></label>
+        </div>
+        <label class="field"><span>Kode Pos</span>
+          <input class="input" id="e-postal" value="${esc(p.addressPostal || "")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="40111"></label>
+        <div class="action-row">
+          <button class="btn btn-primary" type="submit">Simpan Perubahan</button>
+          <button class="btn btn-ghost" type="button" id="e-cancel">Batal</button>
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
         </div>
       </form>
     </div></div>`;
 
+<<<<<<< HEAD
   bindIdPhoneInput(container.querySelector("#ep-phone"));
   initAddressAutocomplete(container);
   container.querySelector("#ep-cancel").onclick = () => { container.innerHTML = ""; };
@@ -925,6 +1161,30 @@ function toggleEditProfileForm(container, uid, p, onSaved) {
     toast("Profil berhasil diperbarui", "success");
     onSaved();
   };
+=======
+  const form = area.querySelector("#ef");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const g = id => form.querySelector(id).value.trim();
+    const localPhone = g("#e-phone").replace(/\s+/g, "");
+    if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0", "error");
+    if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid", "error");
+    const updates = {
+      name: g("#e-name"), phone: "+62" + localPhone,
+      addressStreet: g("#e-street"), addressCity: g("#e-city"),
+      addressDistrict: g("#e-district"), addressPostal: g("#e-postal"),
+    };
+    if (role === "DONOR") { updates.height = g("#e-height"); updates.weight = g("#e-weight"); }
+    if (role === "HOSPITAL") { updates.openTime = g("#e-open"); updates.closeTime = g("#e-close"); }
+    try {
+      await db.ref("Users/" + App.user.uid).update(updates);
+      toast("Profil diperbarui.", "success");
+      area.innerHTML = "";
+      renderProfileFields(page, { ...p, ...updates }, role);
+    } catch (err) { toast("Gagal: " + err.message, "error"); }
+  };
+  form.querySelector("#e-cancel").onclick = () => { area.innerHTML = ""; };
+>>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
 }
 
 // ---------------------------------------------------------------- STATUS VERIFIKASI
