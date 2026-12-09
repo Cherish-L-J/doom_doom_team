@@ -67,6 +67,7 @@ web/
 | AdminHomeActivity | `#/admin` |
 | AdminKycActivity | `#/admin/kyc` |
 | AdminMapActivity | `#/admin/map` |
+| Broadcast publik (guest/read-only) | `#/broadcast/:kind/:id` (`kind` = `emergency` atau `stock`) |
 
 ## Kompatibilitas data (skema sama persis)
 

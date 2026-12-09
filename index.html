@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
   <title>Donor Darah & Obat Langka — Web</title>
+  <script>
+    try {
+      if (localStorage.getItem("bd_dark_mode") === "1") document.documentElement.classList.add("dark");
+    } catch (e) {}
+  </script>
   <meta name="description" content="Website donor darah darurat: menghubungkan pendonor dengan rumah sakit secara real-time." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🩸</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -15,7 +21,7 @@
   <div id="app">
     <div id="view"></div>
   </div>
-  <div id="toasts"></div>
+  <div id="toasts" aria-live="polite" aria-atomic="false"></div>
 
   <!-- Firebase (compat) -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
@@ -32,6 +38,7 @@
   <script src="js/helpers.js"></script>
   <script src="js/core.js"></script>
   <script src="js/views-auth.js"></script>
+  <script src="js/views-broadcast.js"></script>
   <script src="js/views-donor.js"></script>
   <script src="js/views-hospital.js"></script>
   <script src="js/views-chat.js"></script>

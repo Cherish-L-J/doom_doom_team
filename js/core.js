@@ -66,7 +66,7 @@ function runRoute() {
   App.route = { name, params, query, key: matched.key };
   const view = document.getElementById("view");
 
-  const publicRoutes = ["login", "register"];
+  const publicRoutes = ["login", "register", "broadcast"];
   if (!App.user && !publicRoutes.includes(name)) {
     navigate("#/login", true);
     return;
@@ -95,6 +95,24 @@ function defaultRouteForRole(role) {
 }
 
 window.addEventListener("hashchange", runRoute);
+
+// ---------------------------------------------------------------- Tema (Mode Gelap)
+function isDarkMode() {
+  try { return localStorage.getItem("bd_dark_mode") === "1"; } catch (e) { return false; }
+}
+function applyDarkMode(on) {
+  document.documentElement.classList.toggle("dark", !!on);
+  document.documentElement.style.colorScheme = on ? "dark" : "light";
+  if (document.body) document.body.classList.toggle("dark", !!on);
+}
+function setDarkMode(on) {
+  try { localStorage.setItem("bd_dark_mode", on ? "1" : "0"); } catch (e) {}
+  applyDarkMode(on);
+}
+applyDarkMode(isDarkMode());
+window.addEventListener("storage", (e) => {
+  if (e.key === "bd_dark_mode") applyDarkMode(e.newValue === "1");
+});
 
 // ---------------------------------------------------------------- Profil realtime
 function bindProfile(uid) {
@@ -163,6 +181,7 @@ function renderShell(view, opts) {
     ],
   };
   const items = navItems[role] || navItems.DONOR;
+  const pageClass = (opts && opts.pageClass) ? ` ${opts.pageClass}` : "";
   view.innerHTML = `
     <header class="topbar">
       <div class="topbar-inner">
@@ -173,7 +192,7 @@ function renderShell(view, opts) {
         </div>
       </div>
     </header>
-    <main class="page" id="page"></main>
+    <main class="page${pageClass}" id="page"></main>
     <nav class="bottomnav">
       ${items.map(i => {
         const active = "#" + location.hash.split("?")[0].slice(1);
@@ -196,18 +215,68 @@ function initials(name) {
 }
 
 // ---------------------------------------------------------------- Toast & modal
-function toast(msg, type = "info") {
-  const host = document.getElementById("toasts");
-  const el = document.createElement("div");
-  el.className = `toast toast-${type}`;
-  el.setAttribute("role", "status");
-  el.setAttribute("aria-live", "polite");
-  el.textContent = msg;
-  host.appendChild(el);
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 3200);
+// Toast yang sama (teks + tipe) dalam jendela singkat akan memperbarui toast aktif,
+// bukan menumpuk. Jumlah toast yang terlihat juga dibatasi agar aksi beruntun
+// (mis. klik "Lokasi Saya" berkali-kali) tidak membanjiri layar.
+const TOAST_TTL = 3200;
+const TOAST_DEDUPE_MS = 4500;
+const TOAST_MAX_VISIBLE = 3;
+const _toastActive = new Map();
+
+function _removeToast(key, immediate = false) {
+  const entry = _toastActive.get(key);
+  if (!entry) return;
+  _toastActive.delete(key);
+  if (entry.timer) clearTimeout(entry.timer);
+  const el = entry.el;
+  if (!el || !el.parentNode) return;
+  if (immediate) { el.remove(); return; }
+  el.classList.add("out");
+  setTimeout(() => el.remove(), 300);
 }
 
-function modal({ title, body, actions, wide = false, onClose }) {
+function toast(msg, type = "info") {
+  const host = document.getElementById("toasts");
+  if (!host) return;
+  const text = String(msg == null ? "" : msg);
+  const key = `${type}|${text}`;
+  const now = Date.now();
+  const prev = _toastActive.get(key);
+
+  // Perbarui toast identik yang masih aktif dan belum kedaluwarsa.
+  if (prev && prev.el && prev.el.isConnected && (now - prev.at) < TOAST_DEDUPE_MS) {
+    prev.at = now;
+    prev.el.classList.remove("out");
+    if (prev.timer) clearTimeout(prev.timer);
+    prev.timer = setTimeout(() => _removeToast(key), TOAST_TTL);
+    return prev.el;
+  }
+
+  // Batasi jumlah toast di layar: singkirkan yang paling lama.
+  while (host.children.length >= TOAST_MAX_VISIBLE) {
+    const oldest = host.firstElementChild;
+    if (!oldest) break;
+    for (const [k, entry] of _toastActive) {
+      if (entry.el === oldest) { _removeToast(k, true); break; }
+    }
+    if (oldest.parentNode) oldest.remove();
+  }
+
+  const el = document.createElement("div");
+  el.className = `toast toast-${type}`;
+  el.textContent = text;
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.dataset.toastKey = key;
+  host.appendChild(el);
+
+  const entry = { el, at: now, timer: null };
+  entry.timer = setTimeout(() => _removeToast(key), TOAST_TTL);
+  _toastActive.set(key, entry);
+  return el;
+}
+
+function modal({ title, body, actions, wide = false, onClose = null }) {
   return new Promise(resolve => {
     const overlay = document.createElement("div");
     overlay.className = "overlay";
@@ -218,17 +287,21 @@ function modal({ title, body, actions, wide = false, onClose }) {
         <div class="modal-foot"></div>
       </div>`;
     document.body.appendChild(overlay);
+    let closed = false;
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       if (!overlay.isConnected) { document.removeEventListener("keydown", onKey); return; }
       close(null);
     };
     const close = (val) => {
+      if (closed) return;
+      closed = true;
       document.removeEventListener("keydown", onKey);
-      if (onClose) { try { onClose(val); } catch (e) {} }
+      try { if (typeof onClose === "function") onClose(val); } catch (err) { console.warn("modal onClose:", err); }
       overlay.remove();
       resolve(val);
     };
+    overlay.__close = close;
     document.addEventListener("keydown", onKey);
     overlay.querySelector(".modal-x").onclick = () => close(null);
     overlay.addEventListener("click", e => { if (e.target === overlay) close(null); });
@@ -258,6 +331,23 @@ function confirmDialog(title, message, okLabel = "Ya, Lanjutkan") {
 }
 
 let promptSeq = 0;
+
+// Pintu masuk terkendali untuk tamu (guest mode read-only). Tidak pernah
+// mengeksekusi aksi tulis; hanya mengarahkan ke login / daftar.
+function promptGuestLogin(featureLabel = "fitur ini") {
+  return modal({
+    title: "Masuk Diperlukan",
+    body: `<p class="muted">Mode tamu hanya dapat melihat informasi siaran secara read-only.
+      Untuk mengakses ${esc(featureLabel)}, silakan masuk atau daftar terlebih dahulu.</p>
+      <div class="banner info small">🔒 Data dan peran terproteksi tidak ditampilkan di mode tamu.</div>`,
+    actions: [
+      { label: "Nanti", value: null },
+      { label: "Daftar", onClick: (close) => { close(); navigate("#/register"); } },
+      { label: "Masuk", primary: true, onClick: (close) => { close(); navigate("#/login"); } },
+    ],
+  });
+}
+
 function promptDialog(title, message, placeholder = "", initialValue = "") {
   const id = "dlg-prompt-" + (++promptSeq);
   return modal({

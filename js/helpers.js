@@ -190,6 +190,81 @@ function esc(s) {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+
+// URL absolut untuk tautan hash (dipakai tombol bagikan broadcast).
+function absoluteAppUrl(hashPath) {
+  const base = location.href.split("#")[0];
+  const clean = String(hashPath || "").startsWith("#") ? String(hashPath) : "#" + String(hashPath || "");
+  return base + clean;
+}
+
+// Salin teks dengan fallback textarea (tetap bekerja saat Clipboard API tidak tersedia).
+async function copyTextToClipboard(text) {
+  const value = String(text == null ? "" : text);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (e) { /* lanjut ke fallback */ }
+
+  const ta = document.createElement("textarea");
+  ta.value = value;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "-1000px";
+  ta.style.left = "-1000px";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  if (ok) return true;
+  throw new Error("clipboard unavailable");
+}
+
+// Salin + feedback toast. Bila clipboard diblokir, tampilkan modal untuk salin manual.
+async function copyTextWithFeedback(text, opts = {}) {
+  const successMessage = opts.successMessage || "Tautan disalin ke clipboard.";
+  try {
+    await copyTextToClipboard(text);
+    toast(successMessage, "success");
+    return true;
+  } catch (err) {
+    toast("Clipboard tidak tersedia — silakan salin manual dari jendela yang muncul.", "info");
+    modal({
+      title: opts.title || "Salin Tautan Broadcast",
+      wide: true,
+      body: `<p class="muted small">Pilih seluruh isi kolom di bawah lalu salin secara manual.</p>
+        <input class="input" readonly value="${esc(text)}" onclick="this.select()">`,
+      actions: [{ label: "Tutup", primary: true }],
+    });
+    return false;
+  }
+}
+
+// Web Share API bila tersedia, lalu fallback salin tautan.
+async function shareLinkWithFeedback(opts = {}) {
+  const url = String(opts.url || "");
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: opts.title || "BloodDonorSSS",
+        text: opts.text || "",
+        url,
+      });
+      toast(opts.successMessage || "Tautan broadcast dibagikan.", "success");
+      return true;
+    } catch (err) {
+      // Pengguna menutup dialog share: jangan paksa salin ke clipboard.
+      if (err && err.name === "AbortError") return false;
+    }
+  }
+  return copyTextWithFeedback(url, {
+    successMessage: opts.copiedMessage || "Tautan broadcast disalin ke clipboard.",
+    title: opts.fallbackTitle || "Salin Tautan Broadcast",
+  });
+}
 function roomIdFor(a, b) {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
@@ -229,7 +304,12 @@ function getCurrentPosition() {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error("Geolokasi tidak didukung browser"));
     navigator.geolocation.getCurrentPosition(
-      p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      p => resolve({
+        lat: p.coords.latitude,
+        lng: p.coords.longitude,
+        accuracy: (p.coords.accuracy != null && isFinite(p.coords.accuracy)) ? p.coords.accuracy : null,
+        timestamp: p.timestamp || Date.now(),
+      }),
       e => reject(e), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
     );
   });

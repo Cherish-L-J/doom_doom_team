@@ -622,7 +622,7 @@ registerRoute("profile", (view) => {
 
   page.innerHTML = `
     ${datalistHTML()}
-    <div class="card"><div class="card-inner">
+    <div class="card profile-card"><div class="card-inner">
       <div class="profile-head">
         <div class="avatar big">${esc(initials(p.name))}</div>
         <div>
@@ -636,9 +636,24 @@ registerRoute("profile", (view) => {
         </div>
       </div>
       <div class="profile-grid" id="pg"></div>
+
+      <div class="profile-pref">
+        <div class="pref-copy">
+          <strong>🌙 Mode Gelap</strong>
+          <small class="muted">Ubah tampilan menjadi gelap agar lebih nyaman saat malam.</small>
+        </div>
+        <label class="switch" aria-label="Aktifkan mode gelap">
+          <input type="checkbox" id="pf-dark" ${isDarkMode() ? "checked" : ""}>
+          <i></i>
+        </label>
+      </div>
+
       <div class="action-row wrap">
         <button class="btn btn-outline" id="pf-edit">✏️ Edit Profil</button>
         ${role === "DONOR" ? `<a class="btn btn-outline" href="#/history">📜 Riwayat Donasi</a>` : ""}
+        ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin">📜 Riwayat &amp; Monitoring</a>` : ""}
+        ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/kyc?filter=PENDING">🪪 Verifikasi KYC</a>` : ""}
+        ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/map">🗺️ Peta &amp; Pemindaian</a>` : ""}
         ${role !== "ADMIN" ? `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>` : ""}
         ${role === "HOSPITAL" ? `<a class="btn btn-outline" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>` : ""}
         <button class="btn btn-danger" id="pf-logout">Keluar</button>
@@ -647,6 +662,12 @@ registerRoute("profile", (view) => {
     <div id="pf-edit-area"></div>`;
 
   renderProfileFields(page, p, role);
+
+  page.querySelector("#pf-dark").onchange = (e) => {
+    const on = !!e.target.checked;
+    setDarkMode(on);
+    toast(on ? "Mode gelap diaktifkan." : "Mode terang diaktifkan.", "success");
+  };
 
   page.querySelector("#pf-logout").onclick = async () => {
     if (!await confirmDialog("Keluar dari akun?", "Anda akan diminta login kembali untuk mengakses aplikasi.", "Ya, Keluar")) return;
@@ -657,17 +678,32 @@ registerRoute("profile", (view) => {
   page.querySelector("#pf-edit").onclick = () => renderEditProfile(page, role);
 });
 
+function fullProfileAddress(p) {
+  return [
+    p.addressStreet,
+    (p.addressRt || p.addressRw) ? `RT ${p.addressRt || "-"}/RW ${p.addressRw || "-"}` : "",
+    p.addressVillage,
+    p.addressDistrict,
+    p.addressCity,
+    p.addressProvince,
+    p.addressPostal
+  ].filter(Boolean).join(", ");
+}
+
 function renderProfileFields(page, p, role) {
   const fields = role === "HOSPITAL"
     ? [["Nama RS", p.name], ["Telepon", p.phone], ["Jam Operasional", `${p.openTime || "-"} – ${p.closeTime || "-"}`],
        ["Alamat", [p.addressStreet, `RT ${p.addressRt || "-"}/RW ${p.addressRw || "-"}`, p.addressVillage, p.addressDistrict, p.addressCity, p.addressPostal].filter(Boolean).join(", ")],
        ["No. Izin", p.licenseNumber || "-"]]
     : role === "ADMIN"
-    ? [["Nama", p.name], ["Email", p.email], ["Peran", "Administrator Pusat"], ["Status", "Terverifikasi"]]
+    ? [["Nama", p.name], ["Email", p.email], ["Telepon", p.phone === "-" ? "" : p.phone],
+       ["Peran", "Administrator Pusat"],
+       ["Status", String(p.isVerified).toLowerCase() === "true" ? "Terverifikasi" : "Menunggu verifikasi"],
+       ["Alamat", fullProfileAddress(p) || "Alamat belum diatur"]]
     : [["Nama", p.name], ["Telepon", p.phone], ["Golongan Darah", p.bloodType],
        ["TTL", `${p.birthPlace || "-"}, ${p.birthDate || "-"}`],
        ["Tinggi / Berat", `${p.height || "-"} cm · ${p.weight || "-"} kg`],
-       ["Alamat", [p.addressStreet, p.addressVillage, p.addressDistrict, p.addressCity, p.addressPostal].filter(Boolean).join(", ") || "Kota belum diatur"],
+       ["Alamat", fullProfileAddress(p) || "Kota belum diatur"],
        ["Total Donasi", (p.totalDonation || 0) + " kali"],
        ["Donor Terakhir", p.lastDonationDate || "-"]];
 
@@ -678,7 +714,7 @@ function renderProfileFields(page, p, role) {
 function renderEditProfile(page, role) {
   const p = App.profile;
   const area = page.querySelector("#pf-edit-area");
-  const phoneRaw = String(p.phone || "");
+  const phoneRaw = (p.phone && String(p.phone).trim() !== "-") ? String(p.phone) : "";
   const ccMatch = phoneRaw.match(/^(\+\d{1,3})/);
   const cc = ccMatch ? ccMatch[1] : "+62";
   const phoneLocal = phoneRaw.replace(/^\+\d{1,3}/, "").replace(/^0+/, "");
@@ -689,10 +725,10 @@ function renderEditProfile(page, role) {
       <form id="ef" class="form">
         <label class="field"><span>Nama</span>
           <input class="input" id="e-name" value="${esc(p.name || "")}" placeholder="contoh: Budi Santoso" required></label>
-        <label class="field"><span>No. Telepon</span>
+        <label class="field"><span>No. Telepon${role === "ADMIN" ? " (opsional)" : ""}</span>
           <div class="phone-wrap">
             <select class="input ccode" id="e-cc">${CC_OPTIONS.map(([v, l]) => `<option value="${v}" ${v === cc ? "selected" : ""}>${l}</option>`).join("")}</select>
-            <input class="input" id="e-phone" value="${esc(phoneLocal)}" placeholder="contoh: 812 3456 7890" required>
+            <input class="input" id="e-phone" value="${esc(phoneLocal)}" placeholder="contoh: 812 3456 7890" ${role === "ADMIN" ? "" : "required"}>
           </div>
           <small class="hint">Ketik tanpa awalan 0 / +62</small>
         </label>
@@ -711,10 +747,22 @@ function renderEditProfile(page, role) {
         <label class="field"><span>Alamat — Jalan</span>
           <input class="input" id="e-street" value="${esc(p.addressStreet || "")}" placeholder="contoh: Jl. Asia Afrika No. 8"></label>
         <div class="grid2">
+          <label class="field"><span>RT</span>
+            <input class="input" id="e-rt" value="${esc(p.addressRt || "")}" inputmode="numeric" placeholder="001"></label>
+          <label class="field"><span>RW</span>
+            <input class="input" id="e-rw" value="${esc(p.addressRw || "")}" inputmode="numeric" placeholder="002"></label>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>Kelurahan / Desa</span>
+            <input class="input" id="e-village" value="${esc(p.addressVillage || "")}" placeholder="contoh: Cikawao"></label>
+          <label class="field"><span>Kecamatan</span>
+            <input class="input" id="e-district" value="${esc(p.addressDistrict || "")}" placeholder="contoh: Kec. Lengkong"></label>
+        </div>
+        <div class="grid2">
           <label class="field"><span>Kota / Kabupaten</span>
             <input class="input" id="e-city" value="${esc(p.addressCity || "")}" placeholder="contoh: Bandung" list="dl-cities"></label>
-          <label class="field"><span>Kecamatan</span>
-            <input class="input" id="e-district" value="${esc(p.addressDistrict || "")}" placeholder="contoh: Kec. Cibeunying"></label>
+          <label class="field"><span>Provinsi</span>
+            <input class="input" id="e-province" value="${esc(p.addressProvince || "")}" placeholder="contoh: Jawa Barat" list="dl-provinces"></label>
         </div>
         <label class="field"><span>Kode Pos</span>
           <input class="input" id="e-postal" value="${esc(p.addressPostal || "")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="40111"></label>
@@ -730,13 +778,20 @@ function renderEditProfile(page, role) {
     e.preventDefault();
     const g = id => form.querySelector(id).value.trim();
     const localPhone = g("#e-phone").replace(/\s+/g, "");
-    if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0", "error");
-    if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid", "error");
+    if (localPhone) {
+      if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0", "error");
+      if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid", "error");
+    } else if (role !== "ADMIN") {
+      return toast("Nomor telepon wajib diisi", "error");
+    }
     const updates = {
-      name: g("#e-name"), phone: form.querySelector("#e-cc").value + localPhone,
-      addressStreet: g("#e-street"), addressCity: g("#e-city"),
-      addressDistrict: g("#e-district"), addressPostal: g("#e-postal"),
+      name: g("#e-name"),
+      addressStreet: g("#e-street"), addressRt: g("#e-rt"), addressRw: g("#e-rw"),
+      addressVillage: g("#e-village"), addressDistrict: g("#e-district"),
+      addressCity: g("#e-city"), addressProvince: g("#e-province"),
+      addressPostal: g("#e-postal"),
     };
+    if (localPhone) updates.phone = form.querySelector("#e-cc").value + localPhone;
     if (role === "DONOR") { updates.height = g("#e-height"); updates.weight = g("#e-weight"); }
     if (role === "HOSPITAL") { updates.openTime = g("#e-open"); updates.closeTime = g("#e-close"); }
     try {
@@ -765,7 +820,7 @@ registerRoute("verify", (view) => {
       <h3>🪪 Status Verifikasi KYC</h3>
       ${state === "true" ? `<div class="banner ok">✅ Akun Anda <strong>LULUS VERIFIKASI KYC</strong>. Terima kasih telah melengkapi seluruh dokumen.</div>` : ""}
       ${state === "false" ? `<div class="banner warn">⏳ Dokumen Anda sedang <strong>dalam peninjauan admin</strong>. Proses verifikasi biasanya 1–2 hari kerja. Anda tetap dapat menjelajah feed darurat.</div>` : ""}
-      ${state === "rejected" ? `<div class="banner danger">❌ Verifikasi <strong>DITOLAK</strong>.<br><small>${esc(p.rejectionReason || p.verificationNote || "Silakan periksa kembali dokumen Anda.")}</small></div>` : ""}
+      ${state === "rejected" ? `<div class="banner danger">${p.needsRevision ? "📝 Verifikasi <strong>PERLU REVISI</strong>." : "❌ Verifikasi <strong>DITOLAK</strong>."}<br><small>${esc(p.rejectionReason || p.verificationNote || "Silakan periksa kembali dokumen Anda.")}</small></div>` : ""}
       <h4 class="form-sub">Dokumen Terkirim</h4>
       <div class="doc-grid">
         ${docs.map(([label, b64]) => `
@@ -788,7 +843,7 @@ registerRoute("verify", (view) => {
   const form = page.querySelector("#resubmit");
   if (form) form.onsubmit = async (e) => {
     e.preventDefault();
-    const updates = { isVerified: "false", rejectionReason: "", verificationSubmittedAt: Date.now() };
+    const updates = { isVerified: "false", rejectionReason: "", needsRevision: false, verificationSubmittedAt: Date.now() };
     const ktp = form.querySelector("#rs-ktp"), selfie = form.querySelector("#rs-selfie"), lic = form.querySelector("#rs-doc");
     try {
       if (ktp && ktp.files[0]) updates.ktpPhotoBase64 = await fileToScaledBase64(ktp.files[0]);
