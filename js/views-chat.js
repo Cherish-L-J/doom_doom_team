@@ -115,8 +115,9 @@ function renderChatRoom(view, roomIdParam) {
     for (const k of keys) {
       const m = msgs[k];
       let text = m.text;
-      if (m.senderId !== partnerUid && m.text && !m.senderRole) {
-        // pesan terenkripsi (kirim user); pesan otomatis RS (senderRole=HOSPITAL) plaintext
+      if (m.text && !m.senderRole) {
+        // semua pesan user (milik sendiri maupun lawan bicara) terenkripsi;
+        // pesan otomatis RS (senderRole=HOSPITAL) tetap plaintext
         try {
           const dec = await ChatCrypto.decrypt(m.text, roomId);
           text = dec;

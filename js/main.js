@@ -9,6 +9,8 @@ auth.onAuthStateChanged((user) => {
     App.user = null;
     App.profile = null;
     if (App.profileRef) App.profileRef.off("value", App.profileListener);
+    App.profileRef = null;
+    App.profileListener = null;
     navigate("#/login", true);
   }
 });

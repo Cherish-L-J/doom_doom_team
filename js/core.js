@@ -95,41 +95,44 @@ window.addEventListener("hashchange", runRoute);
 
 // ---------------------------------------------------------------- Profil realtime
 function bindProfile(uid) {
+  // Jangan pasang listener ganda untuk uid yang sama (mis. main.js + views-auth).
+  if (App.profileRef && App.profileRef.key === uid) return;
   if (App.profileRef) { App.profileRef.off("value", App.profileListener); }
   App.profileRef = db.ref("Users/" + uid);
   App.profileListener = App.profileRef.on("value", snap => {
     App.profile = snap.val();
     if (!App.profile) return;
-    // auto-provision admin
-    if (App.profile && App.profile.role === "ADMIN") return;
+    // Admin punya alur navigasi sendiri (dipicu oleh runRoute setelah profil siap).
+    if (App.profile.role === "ADMIN") return;
     document.dispatchEvent(new CustomEvent("profile-updated"));
     const current = parseHash();
     if (["login", "register"].includes(current.name)) runRoute();
   });
-  App.profileListenerOnce = App.profileRef.once("value").then(snap => {
-    App.profile = snap.val();
-    if (!App.profile) {
-      // data user tidak ditemukan
-      if (App.user && App.user.email &&
-          App.user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
-        ensureAdminProfile(App.user.uid).then(() => runRoute());
-      } else {
-        auth.signOut();
-        toast("Data user tidak ditemukan", "error");
-      }
-      return;
-    }
-    const cur = parseHash();
-    if (cur.name === "login" || cur.name === "register") runRoute();
-    else if (!["map", "chat"].includes(cur.name)) runRoute();
-  });
-}
 
-async function ensureAdminProfile(uid) {
-  await db.ref("Users/" + uid).update({
-    name: "Admin Pusat", email: ADMIN_EMAIL, role: "ADMIN", phone: "-", isVerified: "true"
-  });
-  App.profile = (await db.ref("Users/" + uid).once("value")).val();
+  // Registrasi menulis profil tak lama setelah akun Auth dibuat. Beri beberapa
+  // kesempatan sebelum menyimpulkan profil benar-benar tidak ada, agar tidak
+  // ter-logout karena race condition.
+  const MAX_PROFILE_RETRIES = 10;
+  const RETRY_DELAY_MS = 300;
+  const loadProfile = (attempt) => {
+    App.profileRef.once("value").then(snap => {
+      if (!App.user || App.user.uid !== uid) return; // sudah logout / ganti akun
+      App.profile = snap.val();
+      if (App.profile) {
+        const cur = parseHash();
+        if (cur.name === "login" || cur.name === "register") runRoute();
+        else if (!["map", "chat"].includes(cur.name)) runRoute();
+        return;
+      }
+      if (attempt < MAX_PROFILE_RETRIES) {
+        setTimeout(() => loadProfile(attempt + 1), RETRY_DELAY_MS);
+        return;
+      }
+      auth.signOut();
+      toast("Data user tidak ditemukan", "error");
+    });
+  };
+  App.profileListenerOnce = loadProfile(0);
 }
 
 // ---------------------------------------------------------------- UI shell
@@ -229,7 +232,7 @@ function modal({ title, body, actions, wide = false }) {
 function confirmDialog(title, message, okLabel = "Ya, Lanjutkan") {
   return modal({
     title,
-    body: `<p class="muted">${message}</p>`,
+    body: `<p class="muted" style="white-space:pre-line">${esc(message)}</p>`,
     actions: [{ label: "Batal", value: false }, { label: okLabel, primary: true, danger: true, value: true }]
   });
 }

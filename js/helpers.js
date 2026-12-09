@@ -126,12 +126,15 @@ const DonorEligibility = (() => {
       return { eligible: false, badge: "Tidak layak", reason: `Usia pendonor (${age} tahun) berada di luar rentang syarat medis (17–60 tahun).` };
     }
 
-    // 6. Maksimal 5x donor dalam 365 hari terakhir
+    // 6. Maksimal 5x donor dalam 365 hari terakhir (hanya donor yang berhasil)
     const hist = (donorHistory || {})[uid] || {};
     const oneYearAgo = Date.now() - 365 * 24 * 3600 * 1000;
     let countLastYear = 0;
     for (const k in hist) {
-      if (hist[k].timestamp >= oneYearAgo) countLastYear++;
+      const h = hist[k] || {};
+      const status = String(h.status || "BERHASIL").toUpperCase();
+      if (status === "GAGAL" || status === "DIBATALKAN" || status === "DITOLAK") continue;
+      if (h.timestamp >= oneYearAgo) countLastYear++;
     }
     if (countLastYear >= 5) {
       return { eligible: false, badge: "Tidak layak", reason: "Anda telah mencapai batas maksimal 5 kali donor darah dalam 12 bulan terakhir." };

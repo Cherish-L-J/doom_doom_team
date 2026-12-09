@@ -13,9 +13,10 @@ window.FIREBASE_CONFIG = {
 
 window.DB_URL = FIREBASE_CONFIG.databaseURL;
 
-// Kredensial admin (sama dengan LoginActivity di aplikasi Android).
-window.ADMIN_EMAIL = "admin@blooddonor.id";
-window.ADMIN_PASSWORD = "Admin123!";
+// Akun admin TIDAK lagi di-hardcode di client. Buat akun admin lewat
+// Firebase Console → Authentication, lalu set Users/{uid}/role = "ADMIN"
+// (dan isVerified = "true") melalui Firebase Console / akun admin yang sudah ada.
+// Jangan menaruh password admin di file yang bisa diunduh pengguna.
 
 // Secret derivasi kunci chat (sama dengan ChatCrypto.java).
 window.CHAT_APP_SECRET = "BDApp_S3cur3_K3y!";

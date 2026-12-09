@@ -260,6 +260,14 @@ registerRoute("hospital/applicants", (view, params) => {
     const root = snap.val() || {};
     const r = (root.emergency_requests || {})[reqId];
     if (!r) { el.innerHTML = `<div class="card"><div class="card-inner">Siaran tidak ditemukan.</div></div>`; return; }
+    if (r.hospitalId !== App.user.uid && App.profile.role !== "ADMIN") {
+      el.innerHTML = `<div class="card"><div class="card-inner center">
+        <h3>Akses ditolak</h3>
+        <p class="muted">Siaran ini bukan milik rumah sakit Anda.</p>
+        <a class="btn btn-outline" href="#/hospital">Kembali</a>
+      </div></div>`;
+      return;
+    }
     if (["CANCELLED", "COMPLETED"].includes(r.status)) {
       el.innerHTML = `<div class="card"><div class="card-inner center"><h3>Siaran ${statusBadge(r.status)}</h3><a class="btn btn-outline" href="#/hospital">Kembali</a></div></div>`;
       return;
@@ -316,7 +324,7 @@ registerRoute("hospital/applicants", (view, params) => {
     // pilih pendonor
     listEl.querySelectorAll("[data-approve]").forEach(btn => btn.onclick = async () => {
       const donorUid = btn.dataset.approve;
-      if (!await confirmDialog("Setujui pendonor?", `${btn.dataset.name} akan menerima tiket QR dan diminta menuju ${esc(r.hospitalName)}.`, "Pilih Pendonor")) return;
+      if (!await confirmDialog("Setujui pendonor?", `${btn.dataset.name} akan menerima tiket QR dan diminta menuju ${r.hospitalName}.`, "Pilih Pendonor")) return;
       await db.ref("applicants/" + reqId + "/" + donorUid + "/status").set("APPROVED");
       await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").set(donorUid);
       // inkremen pendonor berjalan
@@ -515,6 +523,18 @@ registerRoute("hospital/checkup", (view, params, query) => {
     const checkin = (root.checkins || {})[donorUid];
     const app = reqId ? ((root.applicants || {})[reqId] || {})[donorUid] : null;
     if (!donor) { page.innerHTML = `<div class="card"><div class="card-inner">Pendonor tidak ditemukan.</div></div>`; return; }
+    const req = reqId ? (((root.emergency_requests || {})[reqId]) || null) : null;
+    const ownsCase = reqId
+      ? !!(req && req.hospitalId === App.user.uid && app)
+      : !!(checkin && checkin.hospitalId === App.user.uid);
+    if (App.profile.role !== "ADMIN" && !ownsCase) {
+      page.innerHTML = `<div class="card"><div class="card-inner center">
+        <h3>Akses ditolak</h3>
+        <p class="muted">Pendonor ini tidak terdaftar pada siaran rumah sakit Anda.</p>
+        <a class="btn btn-outline" href="#/hospital">Kembali</a>
+      </div></div>`;
+      return;
+    }
     const st = (app && app.status) || (checkin && checkin.status) || "ARRIVED";
 
     page.innerHTML = `
@@ -533,11 +553,13 @@ registerRoute("hospital/checkup", (view, params, query) => {
           <label class="check"><input type="checkbox" id="ck-fit"> Kondisi fisik pendonor fit &amp; tidak mengonsumsi obat</label>
           <label class="field"><span>Catatan (opsional)</span><textarea class="input" id="ck-notes" rows="2"></textarea></label>
           <div class="banner" id="ck-eval"><strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom untuk mengaktifkan tombol aksi.</small></div>
-          <button class="btn btn-block btn-lg" id="ck-submit" disabled>Isi Data Checkup Lengkap</button>
+          <button type="button" class="btn btn-block btn-lg" id="ck-submit" disabled>Isi Data Checkup Lengkap</button>
         </form>
       </div></div>`;
 
     const form = page.querySelector("#ck");
+    // Cegah Enter / submit default me-reload halaman saat penyimpanan async berjalan.
+    form.addEventListener("submit", e => e.preventDefault());
     const evalEl = page.querySelector("#ck-eval");
     const submit = page.querySelector("#ck-submit");
     let eligible = false, reasons = [];

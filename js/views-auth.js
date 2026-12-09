@@ -43,22 +43,7 @@ registerRoute("login", (view) => {
     btn.disabled = true; btn.textContent = "Memproses...";
 
     try {
-      let cred;
-      if (email.toLowerCase() === ADMIN_EMAIL && pass === ADMIN_PASSWORD) {
-        // Admin diprovisi otomatis (tidak ditampilkan di UI)
-        try {
-          cred = await auth.signInWithEmailAndPassword(ADMIN_EMAIL, ADMIN_PASSWORD);
-        } catch (err) {
-          cred = await auth.createUserWithEmailAndPassword(ADMIN_EMAIL, ADMIN_PASSWORD);
-        }
-        const uid = cred.user.uid;
-        await ensureAdminProfile(uid);
-        App.user = cred.user;
-        bindProfile(uid);
-        navigate("#/admin", true);
-        return;
-      }
-      cred = await auth.signInWithEmailAndPassword(email, pass);
+      const cred = await auth.signInWithEmailAndPassword(email, pass);
       App.user = cred.user;
       const snap = await db.ref("Users/" + cred.user.uid).once("value");
       App.profile = snap.val();

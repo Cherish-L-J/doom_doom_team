@@ -74,7 +74,8 @@ web/
   `/normal_broadcasts`, `/broadcast_notifications`.
 - QR tiket pendonor = raw UID; QR penyelesaian RS = `BDAPP_HOSPITAL_COMPLETE:{hospitalUid}`.
 - Kunci chat: `SHA-256(roomId + "BDApp_S3cur3_K3y!")` → key 16 byte + IV 16 byte.
-- Admin: `admin@blooddonor.id` / `Admin123!` (diprovisi otomatis).
+- Admin: buat akun lewat Firebase Console, lalu set `Users/{uid}/role = "ADMIN"`.
+  Tidak ada email/password admin yang disimpan di client.
 
 ## Pengganti teknologi Android
 
