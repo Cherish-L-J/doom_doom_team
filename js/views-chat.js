@@ -83,6 +83,16 @@ function renderChatRoom(view, roomIdParam) {
   const roomId = roomIdParam;
   const partnerUid = roomId.split("_").find(p => p !== uid);
 
+  // Cegah membuka room yang bukan milik pengguna (mis. menebak ID room lain).
+  if (!roomId.split("_").includes(uid) || !partnerUid) {
+    page.innerHTML = `<div class="card"><div class="card-inner center">
+      <h3>Percakapan tidak ditemukan</h3>
+      <p class="muted">Anda bukan bagian dari percakapan ini.</p>
+      <a class="btn btn-outline" href="#/chat">Kembali ke daftar chat</a>
+    </div></div>`;
+    return;
+  }
+
   let lastKey = 0; // kunci terakhir yang dirender
 
   page.innerHTML = `
@@ -176,12 +186,10 @@ function renderChatRoom(view, roomIdParam) {
       await msgRef.child(String(now + Math.floor(Math.random() * 1000))).set({
         senderId: uid, type: "text", text: cipher, timestamp: now, read: false, edited: false,
       });
-      await db.ref("chats/" + roomId).update({
-        donorId: roomId.split("_")[0] === uid ? uid : partnerUid,
-        hospitalId: roomId.split("_")[1] === uid ? uid : partnerUid,
-        lastMessage: cipher, lastTime: now,
-        ["unread/" + partnerUid]: true,
-      });
+      const updates = { lastMessage: cipher, lastTime: now, ["unread/" + partnerUid]: true };
+      if (App.profile.role === "HOSPITAL") { updates.hospitalId = uid; updates.donorId = partnerUid; }
+      else if (App.profile.role === "DONOR") { updates.donorId = uid; updates.hospitalId = partnerUid; }
+      await db.ref("chats/" + roomId).update(updates);
     } catch (err) {
       toast("Gagal mengirim: " + err.message, "error");
     }

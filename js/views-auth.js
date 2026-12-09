@@ -91,6 +91,13 @@ registerRoute("register", (view, params) => {
 
 const PASSWORD_RE = /^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[@#$%^&+=!]).{8,}$/;
 
+// Input type=date menghasilkan "yyyy-mm-dd". Format manual dd/mm/yyyy agar
+// tidak bergeser satu hari karena parsing UTC pada zona waktu negatif.
+function dateInputToDmy(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+}
+
 async function isPhoneTaken(phone) {
   const snap = await db.ref("Users").orderByChild("phone").equalTo(phone).once("value");
   return snap.exists();
@@ -166,8 +173,7 @@ function renderDonorStep1(body) {
       if (await isPhoneTaken(phone)) return toast("Nomor telepon sudah terdaftar", "error");
       const cred = await auth.createUserWithEmailAndPassword(email, body.querySelector("#d-pass").value);
       App.user = cred.user;
-      const d = new Date(body.querySelector("#d-birthdate").value);
-      const birthDate = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+      const birthDate = dateInputToDmy(body.querySelector("#d-birthdate").value);
       await db.ref("Users/" + cred.user.uid).update({
         name: g("#d-name"), email, phone, role: "DONOR",
         bloodType: g("#d-blood"), height: g("#d-height"), weight: g("#d-weight"),
@@ -263,8 +269,7 @@ function renderDonorStep3(body) {
     e.preventDefault();
     const file = body.querySelector("#s-selfie").files[0];
     const dv = body.querySelector("#s-last").value;
-    let last = "-";
-    if (dv) { const d = new Date(dv); last = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; }
+    const last = dateInputToDmy(dv) || "-";
     try {
       const updates = { lastDonationDate: last };
       if (file) updates.selfiePhotoBase64 = await fileToScaledBase64(file);

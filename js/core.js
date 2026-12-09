@@ -135,7 +135,7 @@ function bindProfile(uid) {
       toast("Data user tidak ditemukan", "error");
     });
   };
-  App.profileListenerOnce = loadProfile(0);
+  loadProfile(0);
 }
 
 // ---------------------------------------------------------------- UI shell
@@ -175,7 +175,11 @@ function renderShell(view, opts) {
     </header>
     <main class="page" id="page"></main>
     <nav class="bottomnav">
-      ${items.map(i => `<a href="${i.route}" class="bottomnav-item ${i.route === "#" + location.hash.split("?")[0].slice(1) ? "active" : ""}"><span>${i.icon}</span><small>${i.label}</small></a>`).join("")}
+      ${items.map(i => {
+        const active = "#" + location.hash.split("?")[0].slice(1);
+        const isActive = active === i.route || active.startsWith(i.route + "/");
+        return `<a href="${i.route}" class="bottomnav-item ${isActive ? "active" : ""}"><span>${i.icon}</span><small>${i.label}</small></a>`;
+      }).join("")}
     </nav>
   `;
   return view.querySelector("#page");
@@ -196,6 +200,8 @@ function toast(msg, type = "info") {
   const host = document.getElementById("toasts");
   const el = document.createElement("div");
   el.className = `toast toast-${type}`;
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
   el.textContent = msg;
   host.appendChild(el);
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 3200);
@@ -212,11 +218,18 @@ function modal({ title, body, actions, wide = false, onClose }) {
         <div class="modal-foot"></div>
       </div>`;
     document.body.appendChild(overlay);
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (!overlay.isConnected) { document.removeEventListener("keydown", onKey); return; }
+      close(null);
+    };
     const close = (val) => {
+      document.removeEventListener("keydown", onKey);
       if (onClose) { try { onClose(val); } catch (e) {} }
       overlay.remove();
       resolve(val);
     };
+    document.addEventListener("keydown", onKey);
     overlay.querySelector(".modal-x").onclick = () => close(null);
     overlay.addEventListener("click", e => { if (e.target === overlay) close(null); });
     const bodyEl = overlay.querySelector(".modal-body");
@@ -244,13 +257,15 @@ function confirmDialog(title, message, okLabel = "Ya, Lanjutkan") {
   });
 }
 
+let promptSeq = 0;
 function promptDialog(title, message, placeholder = "", initialValue = "") {
+  const id = "dlg-prompt-" + (++promptSeq);
   return modal({
     title,
-    body: `<p class="muted">${message}</p><input class="input" id="dlg-prompt" placeholder="${esc(placeholder)}" value="${esc(initialValue)}">`,
+    body: `<p class="muted">${esc(message)}</p><input class="input" id="${id}" placeholder="${esc(placeholder)}" value="${esc(initialValue)}">`,
     actions: [
       { label: "Batal", value: null },
-      { label: "Kirim", primary: true, onClick: (close) => close(document.getElementById("dlg-prompt").value) }
+      { label: "Kirim", primary: true, onClick: (close, overlay) => close(overlay.querySelector("#" + id).value) }
     ]
   });
 }
@@ -282,5 +297,5 @@ function statusBadge(status) {
     DIBATALKAN: ["Dibatalkan", "badge-low"],
   };
   const [label, cls] = map[status] || [status || "-", "badge-low"];
-  return `<span class="badge ${cls}">${label}</span>`;
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
 }

@@ -61,7 +61,13 @@ registerRoute("admin", (view, params, query) => {
 
     page.querySelectorAll(".share-btn").forEach(btn => btn.onclick = () => {
       if (navigator.share) navigator.share({ text: btn.dataset.text }).catch(() => {});
-      else { navigator.clipboard.writeText(btn.dataset.text); toast("Teks siaran disalin ke clipboard"); }
+      else if (navigator.clipboard) {
+        navigator.clipboard.writeText(btn.dataset.text)
+          .then(() => toast("Teks siaran disalin ke clipboard"))
+          .catch(() => toast("Gagal menyalin teks siaran", "error"));
+      } else {
+        toast("Browser tidak mendukung berbagi/salin teks", "error");
+      }
     });
 
     const nb = Object.entries(root.normal_broadcasts || {}).filter(([, b]) => b.status === "ACTIVE");

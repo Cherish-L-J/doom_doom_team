@@ -49,7 +49,7 @@ const DonorEligibility = (() => {
   function parseNumeric(val) {
     if (val == null) return -1;
     if (typeof val === "number") return val;
-    const s = String(val).replace(/[^0-9.,]/g, "").replace(",", ".");
+    const s = String(val).replace(/[^0-9.,]/g, "").replace(/,/g, ".");
     if (!s) return -1;
     const n = parseFloat(s);
     return isNaN(n) ? -1 : n;
@@ -238,6 +238,10 @@ function getCurrentPosition() {
 // ---------------------------------------------------------------- QR
 function renderQR(container, text, size = 260) {
   container.innerHTML = "";
+  if (typeof QRCode === "undefined") {
+    container.textContent = "QR tidak dapat dimuat. Periksa koneksi lalu muat ulang halaman.";
+    return;
+  }
   const holder = document.createElement("div");
   holder.style.cssText = `background:#fff;padding:12px;border-radius:12px;display:inline-block`;
   container.appendChild(holder);
@@ -256,8 +260,21 @@ function startQrScanner(videoEl, onDetect, onError) {
     }
     videoEl.srcObject = stream;
     videoEl.setAttribute("playsinline", "true");
-    await videoEl.play();
+    try {
+      await videoEl.play();
+    } catch (e) {
+      // play() bisa ditolak (autoplay policy / kamera dipakai proses lain).
+      // Matikan stream agar kamera tidak menyala tanpa preview.
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      if (onError) onError(e);
+      return;
+    }
     const canvas = document.createElement("canvas");
+    if (typeof jsQR !== "function") {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      if (onError) onError(new Error("Pemindai QR tidak tersedia (CDN gagal dimuat)"));
+      return;
+    }
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const tick = () => {
       if (stopped) return;
@@ -278,18 +295,22 @@ function startQrScanner(videoEl, onDetect, onError) {
 
 // ---------------------------------------------------------------- OSRM routing (gratis)
 async function fetchRoute(startLat, startLng, endLat, endLng) {
+  const distKm = haversineKm(startLat, startLng, endLat, endLng);
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), 8000) : 0;
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${startLng},${startLat};${endLng},${endLat}?overview=full&geometries=geojson`;
-    const res = await fetch(url);
+    const res = await fetch(url, ctl ? { signal: ctl.signal } : undefined);
     const data = await res.json();
     if (data.routes && data.routes.length) {
       const r = data.routes[0];
       return { meters: r.distance, seconds: r.duration, coords: r.geometry.coordinates.map(c => [c[1], c[0]]) };
     }
   } catch (e) { /* fallback garis lurus */ }
+  finally { if (timer) clearTimeout(timer); }
   return {
-    meters: haversineKm(startLat, startLng, endLat, endLng) * 1000,
-    seconds: haversineKm(startLat, startLng, endLat, endLng) * 3600 / 40,
+    meters: distKm * 1000,
+    seconds: distKm * 3600 / 40,
     coords: [[startLat, startLng], [endLat, endLng]]
   };
 }

@@ -27,4 +27,13 @@
   };
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
+
+  // Escape menutup menu mobile.
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && navLinks && navLinks.classList.contains("open")) {
+      navLinks.classList.remove("open");
+      hamburger.classList.remove("active");
+      hamburger.setAttribute("aria-expanded", "false");
+    }
+  });
 })();

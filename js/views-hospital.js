@@ -314,7 +314,7 @@ registerRoute("hospital/applicants", (view, params) => {
         <div class="req-main">
           <strong>${esc(a.donorName)} <span class="blood-pill sm ${String(a.bloodType).replace("+","pos").replace("-","neg")}">${esc(a.bloodType)}</span></strong>
           <small class="muted">🩸 ${a.totalDonation || 0}× donor · terakhir ${esc(a.lastDonationDate || "-")} · ${esc(a.height || "-")}cm/${esc(a.weight || "-")}kg</small>
-          <small class="muted">📍 ±${(a.distanceKm || 0).toFixed(1)} km · mendaftar ${fmtAgo(a.applyTime)}</small>
+          <small class="muted">📍 ±${Number(a.distanceKm || 0).toFixed(1)} km · mendaftar ${fmtAgo(a.applyTime)}</small>
           <div class="stage-dots">
             ${steps.map((s, i) => `<i class="${i <= idx ? "on" : ""}" title="${s}"></i>`).join("")}
           </div>
@@ -425,7 +425,10 @@ registerRoute("hospital/scan", (view) => {
     <div id="scan-result"></div>`;
 
   const manual = page.querySelector("#manual-uid");
-  manual.onchange = () => lookupDonor(manual.value.trim());
+  manual.onchange = () => {
+    if (App.qrStop) { App.qrStop(); App.qrStop = null; btn.disabled = false; }
+    lookupDonor(manual.value.trim());
+  };
 
   const btn = page.querySelector("#btn-start-scan");
   btn.onclick = () => {

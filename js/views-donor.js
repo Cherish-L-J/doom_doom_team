@@ -549,7 +549,7 @@ registerRoute("result", (view, params) => {
     const hist = (root.donorHistory || {})[uid] || {};
     const entries = Object.values(hist).filter(h => !reqId || h.requestId === reqId);
     const latest = entries.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
-    const success = latest && !latest.status;
+    const success = !!latest && (!latest.status || String(latest.status).toUpperCase() === "BERHASIL");
     page.innerHTML = `
       <div class="card certificate">
         <div class="card-inner center">
@@ -678,6 +678,11 @@ function renderProfileFields(page, p, role) {
 function renderEditProfile(page, role) {
   const p = App.profile;
   const area = page.querySelector("#pf-edit-area");
+  const phoneRaw = String(p.phone || "");
+  const ccMatch = phoneRaw.match(/^(\+\d{1,3})/);
+  const cc = ccMatch ? ccMatch[1] : "+62";
+  const phoneLocal = phoneRaw.replace(/^\+\d{1,3}/, "").replace(/^0+/, "");
+  const CC_OPTIONS = [["+62", "🇮🇩 +62"], ["+60", "🇲🇾 +60"], ["+65", "🇸🇬 +65"], ["+1", "🇺🇸 +1"]];
   area.innerHTML = `
     <div class="card"><div class="card-inner">
       <h3>✏️ Edit Profil</h3>
@@ -686,8 +691,8 @@ function renderEditProfile(page, role) {
           <input class="input" id="e-name" value="${esc(p.name || "")}" placeholder="contoh: Budi Santoso" required></label>
         <label class="field"><span>No. Telepon</span>
           <div class="phone-wrap">
-            <select class="input ccode" id="e-cc"><option value="+62">🇮🇩 +62</option></select>
-            <input class="input" id="e-phone" value="${esc((p.phone || "").replace("+62", ""))}" placeholder="contoh: 812 3456 7890" required>
+            <select class="input ccode" id="e-cc">${CC_OPTIONS.map(([v, l]) => `<option value="${v}" ${v === cc ? "selected" : ""}>${l}</option>`).join("")}</select>
+            <input class="input" id="e-phone" value="${esc(phoneLocal)}" placeholder="contoh: 812 3456 7890" required>
           </div>
           <small class="hint">Ketik tanpa awalan 0 / +62</small>
         </label>
@@ -728,7 +733,7 @@ function renderEditProfile(page, role) {
     if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0", "error");
     if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid", "error");
     const updates = {
-      name: g("#e-name"), phone: "+62" + localPhone,
+      name: g("#e-name"), phone: form.querySelector("#e-cc").value + localPhone,
       addressStreet: g("#e-street"), addressCity: g("#e-city"),
       addressDistrict: g("#e-district"), addressPostal: g("#e-postal"),
     };
