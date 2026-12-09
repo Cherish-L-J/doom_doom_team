@@ -7,16 +7,6 @@ registerRoute("home", (view) => {
   const page = renderShell(view);
   const uid = App.user.uid;
 
-<<<<<<< HEAD
-  // Update lokasi live pendonor
-  getCurrentPosition().then(pushDonorLocation).catch(() => {});
-
-  page.innerHTML = `
-    <section class="hero-mini">
-      <h2>Halo, ${esc(App.profile.name.split(" ")[0])} 👋</h2>
-      <p>Hubungkan pendonor dengan rumah sakit yang membutuhkan — cepat, aman, terverifikasi.</p>
-      <div class="chip-row" id="elig-chips"></div>
-=======
   // Update lokasi live pendonor (pengganti LocationTrackingService)
   getCurrentPosition().then(pos => {
     db.ref("available_donors/" + uid).update({
@@ -42,7 +32,6 @@ registerRoute("home", (view) => {
         <div class="mh-stat"><small>Donor Berjalan</small><strong id="mh-onway">—</strong></div>
       </div>
       <p class="elig-detail" id="elig-detail" style="display:none"></p>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     </section>
 
     <section class="card" id="ongoing-card" style="display:none"></section>
@@ -61,15 +50,6 @@ registerRoute("home", (view) => {
   // Kelayakan + chip status
   const refreshChips = (users, donorHistory) => {
     const e = DonorEligibility.evaluate(users, donorHistory, uid);
-<<<<<<< HEAD
-    document.getElementById("elig-chips").innerHTML = `
-      <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}</span>
-      <span class="chip">🩸 ${esc(App.profile.bloodType || "-")}</span>
-      <span class="chip">Total donor: ${App.profile.totalDonation || 0}×</span>
-      <span class="chip">Terakhir: ${esc(App.profile.lastDonationDate || "-")}</span>
-      ${String(App.profile.isVerified).toLowerCase() === "true" ? '<span class="chip chip-ok">✓ Terverifikasi KYC</span>' : `<span class="chip chip-warn">⏳ Menunggu KYC</span>`}
-    `;
-=======
     const verified = String(App.profile.isVerified).toLowerCase() === "true";
     document.getElementById("elig-chips").innerHTML = `
       <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}</span>
@@ -77,7 +57,6 @@ registerRoute("home", (view) => {
     `;
     const detail = document.getElementById("elig-detail");
     if (!e.eligible) { detail.style.display = ""; detail.textContent = e.reason; }
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     return e;
   };
 
@@ -90,16 +69,6 @@ registerRoute("home", (view) => {
     const elig = refreshChips(root.Users || {}, root.donorHistory || {});
 
     // Ongoing donation (aplikasi aktif pendonor)
-<<<<<<< HEAD
-    let ongoing = null, ongoingReqId = null;
-    const applicants = root.applicants || {};
-    for (const reqId in applicants) {
-      const a = applicants[reqId][uid];
-      if (a && ["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
-        ongoing = a; ongoingReqId = reqId; break;
-      }
-    }
-=======
     let ongoing = null, ongoingReqId = null, onWayTotal = 0;
     const applicants = root.applicants || {};
     const reqs = root.emergency_requests || {};
@@ -117,7 +86,6 @@ registerRoute("home", (view) => {
     const totalEl = document.getElementById("mh-total");
     if (totalEl && App.profile.totalDonation != null) totalEl.textContent = App.profile.totalDonation + "×";
 
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     const oc = page.querySelector("#ongoing-card");
     if (ongoing && ongoingReqId) {
       oc.style.display = "";
@@ -137,18 +105,10 @@ registerRoute("home", (view) => {
     } else oc.style.display = "none";
 
     // Feed darurat
-<<<<<<< HEAD
-    const reqs = root.emergency_requests || {};
-    const list = Object.entries(reqs)
-      .filter(([id, r]) => r.status === "ACTIVE" && BloodCompatibility.canDonateTo(bloodType, r.bloodType))
-      .sort((a, b) => (a[1].urgencyLevel || 3) - (b[1].urgencyLevel || 3) || (b[1].timestamp || 0) - (a[1].timestamp || 0));
-    page.querySelector("#feed-count").textContent = list.length ? `${list.length} permintaan cocok dengan golongan Anda` : "";
-=======
     const list = Object.entries(reqs)
       .filter(([id, r]) => r.status === "ACTIVE" && BloodCompatibility.canDonateTo(bloodType, r.bloodType))
       .sort((a, b) => (a[1].urgencyLevel || 3) - (b[1].urgencyLevel || 3) || (b[1].timestamp || 0) - (a[1].timestamp || 0));
     page.querySelector("#feed-count").textContent = list.length ? `${list.length} cocok dengan golongan Anda` : "";
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     feedEl.innerHTML = list.length ? list.map(([id, r]) => `
       <a class="req-card ${r.urgency}" href="#/request/${id}">
         <div class="req-top">
@@ -168,39 +128,12 @@ registerRoute("home", (view) => {
       </a>`).join("")
       : `<div class="empty">🌾 Belum ada permintaan darurat yang cocok dengan golongan darah Anda. Coba lagi nanti.</div>`;
 
-<<<<<<< HEAD
-    // Siaran biasa (normal_broadcasts) — interaktif: detail, chat RS, & rute ke RS
-=======
     // Siaran biasa (normal_broadcasts) — bisa diklik: rute & chat
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     const nb = root.normal_broadcasts || {};
     const nbEl = page.querySelector("#normal-broadcasts");
     const nbList = Object.entries(nb).filter(([, b]) => b.status === "ACTIVE");
     nbEl.innerHTML = nbList.length ? `
       <section>
-<<<<<<< HEAD
-        <div class="section-head"><h3>🏥 Butuh Stok Darah Rutin</h3><small class="muted">${nbList.length} RS aktif</small></div>
-        <div class="grid2-cards">
-          ${nbList.map(([id, b]) => {
-            const hospId = b.hospitalId || id;
-            const needed = BLOOD_TYPES.filter(t => (b.needs || {})[t]);
-            const match = BloodCompatibility.hospitalNeedsDonor(bloodType, needed);
-            const chatRoom = roomIdFor(uid, hospId);
-            return `<div class="card nb-card ${match ? "match" : ""}" data-nb-hosp="${esc(hospId)}">
-              <div class="card-inner">
-                <div class="nb-head">
-                  <div>
-                    <strong>${esc(b.hospitalName)}</strong>
-                    <small class="muted">${esc(b.locationLabel || "")}</small>
-                  </div>
-                  ${match ? '<span class="badge badge-ok">Cocok</span>' : '<span class="badge badge-low">Info</span>'}
-                </div>
-                <div class="chip-row">${needed.map(t => `<span class="blood-pill sm ${t.replace("+","pos").replace("-","neg")}">${t}</span>`).join("")}</div>
-                <div class="action-row wrap nb-actions">
-                  <a class="btn btn-sm btn-primary" href="#/chat/${chatRoom}">💬 Chat RS</a>
-                  <a class="btn btn-sm btn-outline" href="#/map?hospital=${hospId}">🗺️ Rute</a>
-                  <button type="button" class="btn btn-sm btn-ghost nb-detail-btn" data-hosp="${esc(hospId)}" data-nb="${esc(id)}">Detail</button>
-=======
         <div class="section-head"><h3>🏥 Butuh Stok Darah Rutin</h3></div>
         <div class="grid2-cards">
           ${nbList.map(([id, b]) => {
@@ -215,46 +148,12 @@ registerRoute("home", (view) => {
                 <div class="action-row">
                   <a class="btn btn-sm btn-outline" href="#/map?hospital=${esc(b.hospitalId || id)}">🗺️ Rute ke RS</a>
                   <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(uid, b.hospitalId || id)}">💬 Chat RS</a>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
                 </div>
               </div>
             </div>`;
           }).join("")}
         </div>
       </section>` : "";
-<<<<<<< HEAD
-
-    nbEl.querySelectorAll(".nb-card").forEach(card => {
-      card.addEventListener("click", (e) => {
-        if (e.target.closest("a") || (e.target.closest("button") && !e.target.closest(".nb-detail-btn"))) return;
-        const hospId = card.dataset.nbHosp;
-        const b = nb[hospId] || nbList.find(([id, item]) => (item.hospitalId || id) === hospId)?.[1];
-        const hosp = (root.Users || {})[hospId] || {};
-        if (!b) return;
-        const needed = BLOOD_TYPES.filter(t => (b.needs || {})[t]);
-        const stock = hosp.stock || {};
-        const addr = [hosp.addressStreet, hosp.addressDistrict, hosp.addressCity, hosp.addressProvince].filter(Boolean).join(", ");
-        const bodyDiv = document.createElement("div");
-        bodyDiv.innerHTML = `
-          <p><strong>${esc(b.hospitalName || hosp.name || "Rumah Sakit")}</strong></p>
-          <p class="muted">${esc(addr || b.locationLabel || "-")}</p>
-          ${hosp.openTime ? `<p class="small">🕒 Jam Operasional: <strong>${esc(hosp.openTime)} – ${esc(hosp.closeTime || "-")}</strong></p>` : ""}
-          <p class="small"><strong>Golongan darah dibutuhkan:</strong></p>
-          <div class="chip-row">${needed.map(t => `<span class="blood-pill sm">${t} (${stock[t] || 0} ktg)</span>`).join("") || '<span class="muted">-</span>'}</div>
-        `;
-        modal({
-          title: "🏥 Kebutuhan Stok Darah Rutin",
-          body: bodyDiv,
-          actions: [
-            { label: "Tutup", value: null },
-            { label: "🗺️ Rute ke RS", onClick: (close) => { close(); navigate(`#/map?hospital=${hospId}`); } },
-            { label: "💬 Chat RS", primary: true, onClick: (close) => { close(); navigate(`#/chat/${roomIdFor(uid, hospId)}`); } }
-          ]
-        });
-      });
-    });
-=======
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
   }, () => toast("Gagal memuat data", "error"));
 });
 
@@ -617,379 +516,6 @@ registerRoute("result", (view, params) => {
   });
 });
 
-<<<<<<< HEAD
-// ---------------------------------------------------------------- RIWAYAT & PROFIL TERPADU
-registerRoute("history", (view) => renderProfileView(view, { focusHistory: true }));
-registerRoute("profile", (view) => renderProfileView(view, { focusHistory: false }));
-
-function renderProfileView(view, { focusHistory = false } = {}) {
-  const uid = App.user.uid;
-  const page = renderShell(view);
-  const p = App.profile || {};
-  const role = p.role || "DONOR";
-
-  const kycBadge = role === "ADMIN"
-    ? '<span class="badge badge-ok">🛡️ ADMIN TERVERIFIKASI</span>'
-    : String(p.isVerified).toLowerCase() === "true"
-      ? '<span class="badge badge-ok">✓ LULUS VERIFIKASI KYC</span>'
-      : String(p.isVerified).toLowerCase() === "rejected"
-        ? '<span class="badge badge-urgent">✕ KYC DITOLAK</span>'
-        : '<span class="badge badge-mid">⏳ Menunggu verifikasi KYC</span>';
-
-  const fields = role === "HOSPITAL"
-    ? [
-        ["Nama RS / PMI", p.name],
-        ["Telepon", p.phone],
-        ["Jam Operasional", `${p.openTime || "-"} – ${p.closeTime || "-"}`],
-        ["Alamat", [p.addressStreet, p.addressRt || p.addressRw ? `RT ${p.addressRt || "-"}/RW ${p.addressRw || "-"}` : "", p.addressVillage, p.addressDistrict, p.addressCity, p.addressProvince, p.addressPostal].filter(Boolean).join(", ")],
-        ["No. Izin", p.licenseNumber || "-"],
-        ["Pemakaian Harian", p.avgDailyUsage ? BLOOD_TYPES.map(b => `${b}:${p.avgDailyUsage[b] || 1}`).join(" · ") : "-"],
-      ]
-    : role === "ADMIN"
-      ? [
-          ["Nomor HP", p.phone || "-"],
-          ["Golongan Darah", p.bloodType || "Belum diatur"],
-          ["Email", p.email || ADMIN_EMAIL],
-          ["Alamat", [p.addressStreet, p.addressRt || p.addressRw ? `RT ${p.addressRt || "-"}/RW ${p.addressRw || "-"}` : "", p.addressVillage, p.addressDistrict, p.addressCity, p.addressProvince, p.addressPostal].filter(Boolean).join(", ") || "Belum diatur"],
-        ]
-      : [
-          ["Nama", p.name],
-          ["Telepon", p.phone],
-          ["Golongan Darah", p.bloodType],
-          ["TTL", `${p.birthPlace || "-"}, ${p.birthDate || "-"}`],
-          ["Tinggi / Berat", `${p.height || "-"} cm · ${p.weight || "-"} kg`],
-          ["Alamat", [p.addressStreet, p.addressVillage, p.addressDistrict, p.addressCity, p.addressProvince, p.addressPostal].filter(Boolean).join(", ") || "Kota belum diatur"],
-          ["Total Donasi", (p.totalDonation || 0) + " kali"],
-          ["Donor Terakhir", p.lastDonationDate || "-"],
-        ];
-
-  page.innerHTML = `
-    <div class="card"><div class="card-inner">
-      <div class="profile-head">
-        <div class="avatar big">${esc(initials(p.name || "A"))}</div>
-        <div>
-          <h3>${esc(p.name || "Pengguna")}</h3>
-          <p class="muted">${esc(p.email || "")} · ${roleLabel(role)}</p>
-          ${kycBadge}
-        </div>
-      </div>
-      <div class="profile-grid" id="pg">
-        ${fields.map(([k, v]) => `<div class="pfield"><small>${k}</small><strong>${esc(v || "-")}</strong></div>`).join("")}
-      </div>
-      <div class="dark-toggle-row">
-        <div>
-          <strong>🌙 Mode Gelap</strong>
-          <small class="muted" style="display:block">Ubah tampilan aplikasi ke tema gelap</small>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="pf-dark-toggle" ${isDarkMode() ? "checked" : ""}>
-          <i></i>
-        </label>
-      </div>
-      <div class="action-row wrap">
-        ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/kyc">🪪 Verifikasi KYC</a>` : `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>`}
-        <button class="btn btn-primary" id="pf-edit-btn">✏️ Edit Profil</button>
-        ${role === "ADMIN" ? `<button type="button" class="btn btn-outline" id="pf-admin-hist-btn">📜 Riwayat Donor</button>` : ""}
-        <button class="btn btn-danger" id="pf-logout">Keluar</button>
-      </div>
-    </div></div>
-    <div id="pf-edit-container"></div>
-    <div id="profile-history-section"></div>`;
-
-  page.querySelector("#pf-dark-toggle").onchange = (e) => {
-    setDarkMode(e.target.checked);
-    toast(e.target.checked ? "Mode Gelap diaktifkan" : "Mode Terang diaktifkan");
-  };
-  page.querySelector("#pf-logout").onclick = logoutUser;
-  page.querySelector("#pf-edit-btn").onclick = () => toggleEditProfileForm(page.querySelector("#pf-edit-container"), uid, p, () => renderProfileView(view));
-  const admHistBtn = page.querySelector("#pf-admin-hist-btn");
-  if (admHistBtn) {
-    admHistBtn.onclick = () => page.querySelector("#profile-history-section").scrollIntoView({ behavior: "smooth" });
-  }
-
-  // Riwayat terpadu di halaman Profil (Pendonor & Rumah Sakit)
-  const histHost = page.querySelector("#profile-history-section");
-  if (role === "DONOR") {
-    histHost.innerHTML = `
-      <div class="section-head"><h3>📜 Riwayat Donasi</h3></div>
-      <div id="hist-list" class="feed"><div class="empty">Memuat riwayat…</div></div>`;
-    onValue(db.ref("/"), (snap) => {
-      const root = snap.val() || {};
-      const hist = (root.donorHistory || {})[uid] || {};
-      const applicants = root.applicants || {};
-      const inProgress = [];
-      for (const reqId in applicants) {
-        const a = applicants[reqId][uid];
-        if (a && ["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
-          inProgress.push({ key: "req-" + reqId, v: { hospitalName: a.hospitalName, bloodType: a.bloodType, date: fmtDate(a.applyTime), arriveTime: "-", timestamp: a.applyTime, status: a.status, inProgress: true, requestId: reqId } });
-        }
-      }
-      const items = Object.entries(hist)
-        .map(([k, v]) => ({ key: k, v }))
-        .concat(inProgress)
-        .sort((a, b) => (b.v.timestamp || 0) - (a.v.timestamp || 0));
-
-      const listEl = histHost.querySelector("#hist-list");
-      if (!listEl) return;
-      listEl.innerHTML = items.length ? items.map(({ v }) => `
-        <div class="req-card hist">
-          <div class="req-top">
-            <strong>${esc(v.hospitalName || "-")}</strong>
-            ${statusBadge(v.inProgress ? v.status : (v.status || "BERHASIL"))}
-          </div>
-          <div class="req-main">
-            <small class="muted">${esc(v.date || "-")} · ${esc(v.arriveTime || "-")} · Gol. ${esc(v.bloodType || "-")}</small>
-            ${v.rejectionReason ? `<p class="req-msg danger">${esc(v.rejectionReason)}</p>` : ""}
-          </div>
-          ${v.inProgress ? `<a class="btn btn-sm btn-outline" href="${v.status === "APPROVED" ? `#/ticket/${v.requestId}` : v.status === "PENDING" ? `#/waiting/${v.requestId}` : "#/checkin"}">Buka</a>` : ""}
-        </div>`).join("")
-        : `<div class="empty">Belum ada riwayat donasi. Donasi pertama Anda menanti! 🩸</div>`;
-    });
-  } else if (role === "HOSPITAL") {
-    histHost.innerHTML = `
-      <div class="section-head"><h3>📜 Riwayat Siaran &amp; Layanan RS</h3></div>
-      <div id="hist-list" class="feed"><div class="empty">Memuat riwayat…</div></div>`;
-    onValue(db.ref("/"), (snap) => {
-      const root = snap.val() || {};
-      const reqs = Object.entries(root.emergency_requests || {})
-        .filter(([, r]) => r.hospitalId === uid)
-        .sort((a, b) => (b[1].timestamp || 0) - (a[1].timestamp || 0));
-      const checkups = [];
-      Object.entries(root.checkupResults || {}).forEach(([, map]) => {
-        Object.values(map || {}).forEach(c => { if (c.hospitalId === uid) checkups.push(c); });
-      });
-      checkups.sort((a, b) => (b.checkedAt || 0) - (a.checkedAt || 0));
-
-      const listEl = histHost.querySelector("#hist-list");
-      if (!listEl) return;
-      const reqHtml = reqs.map(([id, r]) => `
-        <div class="req-card ${r.urgency}">
-          <div class="req-top">
-            <span class="blood-pill sm">${esc(r.bloodType)}</span>
-            ${statusBadge(r.status)}
-          </div>
-          <div class="req-main">
-            <strong>${esc(r.message || "Siaran Kebutuhan Darah")} (${r.bagsNeeded} kantong)</strong>
-            <small class="muted">${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}</small>
-          </div>
-          ${r.status === "ACTIVE" ? `<a class="btn btn-sm btn-outline" href="#/hospital/applicants/${id}">Kelola Pelamar</a>` : ""}
-        </div>`).join("");
-      const ckHtml = checkups.slice(0, 10).map(c => `
-        <div class="req-card hist">
-          <div class="req-top">
-            <strong>Checkup: ${esc(c.donorName || "-")} (${esc(c.bloodType || "-")})</strong>
-            <span class="badge ${c.eligible ? "badge-ok" : "badge-urgent"}">${c.eligible ? "Lolos" : "Tidak Layak"}</span>
-          </div>
-          <small class="muted">${esc(c.checkedAtStr || "-")} · Hb ${esc(c.hemoglobin || "-")} g/dL · TD ${esc(c.systolic || "-")}/${esc(c.diastolic || "-")} mmHg</small>
-        </div>`).join("");
-
-      listEl.innerHTML = (reqHtml || ckHtml) ? (reqHtml + ckHtml) : `<div class="empty">Belum ada riwayat siaran atau pemeriksaan di rumah sakit ini.</div>`;
-    });
-  } else if (role === "ADMIN") {
-    histHost.innerHTML = `
-      <div class="section-head"><h3>📜 Riwayat Donor</h3></div>
-      <div id="hist-list" class="feed"><div class="empty">Memuat riwayat…</div></div>`;
-    onValue(db.ref("donorHistory"), (snap) => {
-      const allHist = snap.val() || {};
-      const myHist = Object.values(allHist[uid] || {});
-      const list = myHist.length
-        ? myHist
-        : Object.entries(allHist).flatMap(([dUid, entries]) =>
-            Object.values(entries || {}).map(v => ({ ...v, _donorUid: dUid }))
-          );
-      list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      const listEl = histHost.querySelector("#hist-list");
-      if (!listEl) return;
-      listEl.innerHTML = list.length ? list.slice(0, 20).map(v => `
-        <div class="req-card hist">
-          <div class="req-top">
-            <strong>${esc(v.hospitalName || "-")}</strong>
-            ${statusBadge(v.status || "BERHASIL")}
-          </div>
-          <div class="req-main">
-            <small class="muted">${esc(v.date || "-")} · ${esc(v.arriveTime || "-")} · Gol. ${esc(v.bloodType || "-")}</small>
-            ${v.rejectionReason ? `<p class="req-msg danger">${esc(v.rejectionReason)}</p>` : ""}
-          </div>
-        </div>`).join("")
-        : `<div class="empty">Belum ada riwayat donor tercatat.</div>`;
-    });
-  }
-
-  if (focusHistory) {
-    setTimeout(() => histHost.scrollIntoView({ behavior: "smooth" }), 80);
-  }
-}
-
-function toggleEditProfileForm(container, uid, p, onSaved) {
-  if (container.innerHTML.trim()) { container.innerHTML = ""; return; }
-  const role = p.role || "DONOR";
-  const todayIso = new Date().toISOString().split("T")[0];
-
-  if (role === "ADMIN") {
-    container.innerHTML = `
-      <div class="card"><div class="card-inner">
-        <h4>✏️ Edit Profil Admin</h4>
-        <form id="ep-form" class="form">
-          <div class="grid2">
-            <label class="field"><span>Nama</span><input class="input" id="ep-name" value="${esc(p.name || "Admin Pusat")}" placeholder="Nama admin" required></label>
-            ${phoneFieldHtml({ id: "ep-phone", label: "Nomor HP (+62)", value: p.phone === "-" ? "" : (p.phone || ""), placeholder: "81234567890", required: false })}
-            <label class="field"><span>Golongan Darah</span>
-              <select class="input" id="ep-blood">
-                <option value="">Belum diatur</option>
-                ${BLOOD_TYPES.map(b => `<option ${p.bloodType === b ? "selected" : ""}>${b}</option>`).join("")}
-              </select>
-            </label>
-          </div>
-          <h4 class="form-sub">Alamat Lengkap</h4>
-          <div class="grid2">
-            <label class="field"><span>Provinsi</span><input class="input" id="a-province" value="${esc(p.addressProvince || "")}" placeholder="Contoh: DKI Jakarta" autocomplete="off"></label>
-            <label class="field"><span>Kabupaten / Kota</span><input class="input" id="a-city" value="${esc(p.addressCity || "")}" placeholder="Contoh: Jakarta Pusat" autocomplete="off"></label>
-            <label class="field"><span>Kecamatan</span><input class="input" id="a-district" value="${esc(p.addressDistrict || "")}" placeholder="Contoh: Menteng" autocomplete="off"></label>
-            <label class="field"><span>Kelurahan / Desa</span><input class="input" id="a-village" value="${esc(p.addressVillage || "")}" placeholder="Contoh: Gondangdia" autocomplete="off"></label>
-            <label class="field"><span>Jalan</span><input class="input" id="a-street" value="${esc(p.addressStreet || "")}" placeholder="Contoh: Jl. MH Thamrin No. 1" autocomplete="off"></label>
-            <div class="grid2">
-              <label class="field"><span>RT</span><input class="input" id="a-rt" value="${esc(p.addressRt || "")}" placeholder="001"></label>
-              <label class="field"><span>RW</span><input class="input" id="a-rw" value="${esc(p.addressRw || "")}" placeholder="002"></label>
-            </div>
-            <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" pattern="[0-9]{5}" maxlength="5" value="${esc(p.addressPostal || "")}" placeholder="10350"></label>
-          </div>
-          <div class="action-row">
-            <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
-            <button type="button" class="btn btn-ghost" id="ep-cancel">Batal</button>
-          </div>
-        </form>
-      </div></div>`;
-    bindIdPhoneInput(container.querySelector("#ep-phone"));
-    initAddressAutocomplete(container);
-    container.querySelector("#ep-cancel").onclick = () => { container.innerHTML = ""; };
-    container.querySelector("#ep-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const g = id => container.querySelector(id).value.trim();
-      const phoneRaw = g("#ep-phone");
-      const phone = phoneRaw ? normalizeIdPhone(phoneRaw) : "-";
-      const updates = {
-        name: g("#ep-name"),
-        phone,
-        bloodType: g("#ep-blood"),
-        addressProvince: g("#a-province"),
-        addressCity: g("#a-city"),
-        addressDistrict: g("#a-district"),
-        addressVillage: g("#a-village"),
-        addressStreet: g("#a-street"),
-        addressRt: g("#a-rt"),
-        addressRw: g("#a-rw"),
-        addressPostal: g("#a-postal"),
-      };
-      await db.ref("Users/" + uid).update(updates);
-      App.profile = { ...App.profile, ...updates };
-      toast("Profil admin diperbarui", "success");
-      onSaved();
-    };
-    return;
-  }
-
-  if (role === "HOSPITAL") {
-    const avg = p.avgDailyUsage || {};
-    container.innerHTML = `
-      <div class="card"><div class="card-inner">
-        <h4>✏️ Edit Profil Rumah Sakit</h4>
-        <form id="ep-form" class="form">
-          <div class="grid2">
-            <label class="field"><span>Nama Rumah Sakit / PMI</span><input class="input" id="ep-name" value="${esc(p.name || "")}" placeholder="Contoh: RSUP Dr. Hasan Sadikin" required></label>
-            ${phoneFieldHtml({ id: "ep-phone", label: "No. Telepon (+62)", value: p.phone || "", placeholder: "81234567890" })}
-            <label class="field"><span>Jam Buka</span><input class="input" id="ep-open" type="time" value="${esc(p.openTime || "08:00")}" required></label>
-            <label class="field"><span>Jam Tutup</span><input class="input" id="ep-close" type="time" value="${esc(p.closeTime || "21:00")}" required></label>
-            <label class="field"><span>Nomor Izin (hanya angka)</span><input class="input" id="ep-lic" inputmode="numeric" value="${esc(p.licenseNumber || "")}" placeholder="445012345678" required></label>
-          </div>
-          <h4 class="form-sub">Alamat</h4>
-          <div class="grid2">
-            <label class="field"><span>Provinsi</span><input class="input" id="a-province" value="${esc(p.addressProvince || "")}" placeholder="Jawa Barat" required></label>
-            <label class="field"><span>Kota / Kabupaten</span><input class="input" id="a-city" value="${esc(p.addressCity || "")}" placeholder="Kota Bandung" required></label>
-            <label class="field"><span>Kecamatan</span><input class="input" id="a-district" value="${esc(p.addressDistrict || "")}" placeholder="Sukajadi" required></label>
-            <label class="field"><span>Kelurahan / Desa</span><input class="input" id="a-village" value="${esc(p.addressVillage || "")}" placeholder="Pasteur"></label>
-            <label class="field"><span>Jalan</span><input class="input" id="a-street" value="${esc(p.addressStreet || "")}" placeholder="Jl. Pasteur No. 38" required></label>
-            <div class="grid2">
-              <label class="field"><span>RT</span><input class="input" id="a-rt" value="${esc(p.addressRt || "")}" placeholder="002"></label>
-              <label class="field"><span>RW</span><input class="input" id="a-rw" value="${esc(p.addressRw || "")}" placeholder="004"></label>
-            </div>
-            <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" pattern="[0-9]{5}" maxlength="5" value="${esc(p.addressPostal || "")}" placeholder="40161" required></label>
-          </div>
-          <h4 class="form-sub">Rata-rata Pemakaian per Hari (kantong)</h4>
-          <div class="grid4">
-            ${BLOOD_TYPES.map(b => `<label class="field"><span>${b}</span><input class="input ep-avg" data-b="${b}" type="number" min="1" value="${esc(avg[b] || "1")}" required></label>`).join("")}
-          </div>
-          <div class="action-row">
-            <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
-            <button type="button" class="btn btn-ghost" id="ep-cancel">Batal</button>
-          </div>
-        </form>
-      </div></div>`;
-
-    bindIdPhoneInput(container.querySelector("#ep-phone"));
-    initAddressAutocomplete(container);
-    const licEl = container.querySelector("#ep-lic");
-    licEl.addEventListener("input", () => { licEl.value = licEl.value.replace(/\D/g, ""); });
-    container.querySelector("#ep-cancel").onclick = () => { container.innerHTML = ""; };
-    container.querySelector("#ep-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const g = id => container.querySelector(id).value.trim();
-      const phone = normalizeIdPhone(g("#ep-phone"));
-      if (!/^\+62\d{7,14}$/.test(phone)) return toast("Nomor telepon tidak valid", "error");
-      const licenseNumber = licEl.value.replace(/\D/g, "");
-      if (!licenseNumber) return toast("Nomor izin harus berupa angka", "error");
-      const avgDailyUsage = {};
-      container.querySelectorAll(".ep-avg").forEach(inp => { avgDailyUsage[inp.dataset.b] = String(Math.max(1, parseInt(inp.value || "1", 10))); });
-      const updates = {
-        name: g("#ep-name"), phone, openTime: g("#ep-open"), closeTime: g("#ep-close"),
-        licenseNumber, avgDailyUsage,
-        addressProvince: g("#a-province"), addressCity: g("#a-city"),
-        addressDistrict: g("#a-district"), addressVillage: g("#a-village"),
-        addressStreet: g("#a-street"), addressRt: g("#a-rt"), addressRw: g("#a-rw"),
-        addressPostal: g("#a-postal"),
-      };
-      await db.ref("Users/" + uid).update(updates);
-      App.profile = { ...App.profile, ...updates };
-      toast("Profil rumah sakit berhasil diperbarui", "success");
-      onSaved();
-    };
-    return;
-  }
-
-  // Edit Profil DONOR
-  container.innerHTML = `
-    <div class="card"><div class="card-inner">
-      <h4>✏️ Edit Profil Pendonor</h4>
-      <form id="ep-form" class="form">
-        <div class="grid2">
-          <label class="field"><span>Nama Lengkap</span><input class="input" id="ep-name" value="${esc(p.name || "")}" placeholder="Contoh: Budi Santoso" required></label>
-          ${phoneFieldHtml({ id: "ep-phone", label: "No. Telepon (+62)", value: p.phone || "", placeholder: "81234567890" })}
-          <label class="field"><span>Golongan Darah</span>
-            <select class="input" id="ep-blood" required>${BLOOD_TYPES.map(b => `<option ${p.bloodType === b ? "selected" : ""}>${b}</option>`).join("")}</select>
-          </label>
-          <label class="field"><span>Tempat Lahir</span><input class="input" id="ep-bp" value="${esc(p.birthPlace || "")}" placeholder="Contoh: Bandung" required></label>
-          <label class="field"><span>Tanggal Lahir</span><input class="input" id="ep-bd" type="date" max="${todayIso}" value="${esc(idDateToIso(p.birthDate))}" required></label>
-          <div class="grid2">
-            <label class="field"><span>Tinggi (cm)</span><input class="input" id="ep-ht" type="number" min="100" max="230" value="${esc(p.height || "")}" placeholder="170" required></label>
-            <label class="field"><span>Berat (kg)</span><input class="input" id="ep-wt" type="number" min="30" max="200" value="${esc(p.weight || "")}" placeholder="65" required></label>
-          </div>
-        </div>
-        <h4 class="form-sub">Alamat</h4>
-        <div class="grid2">
-          <label class="field"><span>Provinsi</span><input class="input" id="a-province" value="${esc(p.addressProvince || "")}" placeholder="Jawa Barat" required></label>
-          <label class="field"><span>Kota / Kabupaten</span><input class="input" id="a-city" value="${esc(p.addressCity === "Kota belum diatur" ? "" : (p.addressCity || ""))}" placeholder="Kota Bandung" required></label>
-          <label class="field"><span>Kecamatan</span><input class="input" id="a-district" value="${esc(p.addressDistrict || "")}" placeholder="Coblong" required></label>
-          <label class="field"><span>Kelurahan / Desa</span><input class="input" id="a-village" value="${esc(p.addressVillage || "")}" placeholder="Dago" required></label>
-          <label class="field"><span>Jalan</span><input class="input" id="a-street" value="${esc(p.addressStreet || "")}" placeholder="Jl. Ir. H. Juanda" required></label>
-          <div class="grid2">
-            <label class="field"><span>RT</span><input class="input" id="a-rt" value="${esc(p.addressRt || "")}" placeholder="001"></label>
-            <label class="field"><span>RW</span><input class="input" id="a-rw" value="${esc(p.addressRw || "")}" placeholder="005"></label>
-          </div>
-          <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" pattern="[0-9]{5}" maxlength="5" value="${esc(p.addressPostal || "")}" placeholder="40135" required></label>
-        </div>
-        <div class="action-row">
-          <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
-          <button type="button" class="btn btn-ghost" id="ep-cancel">Batal</button>
-=======
 // ---------------------------------------------------------------- RIWAYAT
 registerRoute("history", (view) => {
   const uid = App.user.uid;
@@ -1133,35 +659,10 @@ function renderEditProfile(page, role) {
         <div class="action-row">
           <button class="btn btn-primary" type="submit">Simpan Perubahan</button>
           <button class="btn btn-ghost" type="button" id="e-cancel">Batal</button>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
         </div>
       </form>
     </div></div>`;
 
-<<<<<<< HEAD
-  bindIdPhoneInput(container.querySelector("#ep-phone"));
-  initAddressAutocomplete(container);
-  container.querySelector("#ep-cancel").onclick = () => { container.innerHTML = ""; };
-  container.querySelector("#ep-form").onsubmit = async (e) => {
-    e.preventDefault();
-    const g = id => container.querySelector(id).value.trim();
-    const phone = normalizeIdPhone(g("#ep-phone"));
-    if (!/^\+62\d{7,14}$/.test(phone)) return toast("Nomor telepon tidak valid", "error");
-    const updates = {
-      name: g("#ep-name"), phone, bloodType: g("#ep-blood"),
-      birthPlace: g("#ep-bp"), birthDate: isoToIdDate(g("#ep-bd")),
-      height: g("#ep-ht"), weight: g("#ep-wt"),
-      addressProvince: g("#a-province"), addressCity: g("#a-city"),
-      addressDistrict: g("#a-district"), addressVillage: g("#a-village"),
-      addressStreet: g("#a-street"), addressRt: g("#a-rt"), addressRw: g("#a-rw"),
-      addressPostal: g("#a-postal"),
-    };
-    await db.ref("Users/" + uid).update(updates);
-    App.profile = { ...App.profile, ...updates };
-    toast("Profil berhasil diperbarui", "success");
-    onSaved();
-  };
-=======
   const form = area.querySelector("#ef");
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -1184,7 +685,6 @@ function renderEditProfile(page, role) {
     } catch (err) { toast("Gagal: " + err.message, "error"); }
   };
   form.querySelector("#e-cancel").onclick = () => { area.innerHTML = ""; };
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
 }
 
 // ---------------------------------------------------------------- STATUS VERIFIKASI

@@ -14,122 +14,33 @@ registerRoute("hospital", (view) => {
   page.innerHTML = `
     <section class="hero-mini">
       <h2>${esc(App.profile.name)}</h2>
-<<<<<<< HEAD
-      <p>Dashboard manajemen siaran darurat &amp; stok darah rumah sakit.</p>
-=======
       <p>Dashboard manajemen stok & siaran kebutuhan darah.</p>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
       <div class="chip-row">
         <span class="chip">🕒 ${esc(App.profile.openTime || "-")} – ${esc(App.profile.closeTime || "-")}</span>
         ${String(App.profile.isVerified).toLowerCase() === "true" ? '<span class="chip chip-ok">✓ Terverifikasi</span>' : '<span class="chip chip-warn">⏳ Menunggu KYC</span>'}
       </div>
     </section>
 
-<<<<<<< HEAD
-    <section>
-      <div class="section-head">
-        <h3>🚨 Emergency Broadcast</h3>
-        <a class="btn btn-sm btn-primary" href="#/hospital/create">+ Buat Siaran Darurat</a>
-      </div>
-=======
     <div class="action-row wrap">
       <a class="btn btn-primary" href="#/hospital/create">🚨 Siarkan Permintaan Darurat</a>
     </div>
 
     <section>
       <div class="section-head"><h3>🚨 Siaran Darurat Aktif</h3></div>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
       <div id="my-requests" class="feed"></div>
     </section>
 
     <section>
-<<<<<<< HEAD
-      <div class="section-head">
-        <h3>📦 Stok Darah &amp; Broadcast Biasa</h3>
-        <small class="muted">Atur stok, batas bawah/atas, &amp; kebutuhan donor rutin</small>
-      </div>
-      <div class="card"><div class="card-inner">
-        <div class="stock-legend">
-          <span class="badge badge-urgent">⚠️ Kritis (≤ Batas Bawah)</span>
-          <span class="badge badge-ok">✓ Normal</span>
-          <span class="badge badge-info">📦 Penuh (≥ Batas Atas)</span>
-        </div>
-        <div class="stock-grid" id="stock-grid"></div>
-        <button class="btn btn-primary btn-block" id="save-stock">Simpan Stok &amp; Siaran Biasa</button>
-=======
       <div class="section-head"><h3>📦 Stok Darah</h3><small class="muted">Jumlah kantong + batas minimal/maksimal per golongan</small></div>
       <div class="card"><div class="card-inner">
         <div class="stock-grid" id="stock-grid"></div>
         <button class="btn btn-primary" id="save-stock">Simpan Stok</button>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
       </div></div>
     </section>
   `;
 
   const stockGrid = page.querySelector("#stock-grid");
 
-<<<<<<< HEAD
-  function evalStockState(qty, minVal, maxVal) {
-    if (qty <= minVal) return { cls: "stock-low", badge: `<span class="badge badge-urgent">⚠️ Kritis</span>` };
-    if (maxVal > 0 && qty >= maxVal) return { cls: "stock-high", badge: `<span class="badge badge-info">📦 Penuh</span>` };
-    return { cls: "stock-ok", badge: `<span class="badge badge-ok">✓ Aman</span>` };
-  }
-
-  function renderStock(hospUser) {
-    const stock = hospUser.stock || {};
-    const status = hospUser.stock_status || {};
-    const sMin = hospUser.stock_min || {};
-    const sMax = hospUser.stock_max || {};
-    const avg = hospUser.avgDailyUsage || {};
-    stockGrid.innerHTML = BLOOD_TYPES.map(b => {
-      const qty = parseInt(stock[b] != null ? stock[b] : 0, 10) || 0;
-      const minVal = parseInt(sMin[b] != null ? sMin[b] : Math.max(2, parseInt(avg[b] || "1", 10) * 2), 10);
-      const maxVal = parseInt(sMax[b] != null ? sMax[b] : Math.max(20, parseInt(avg[b] || "1", 10) * 10), 10);
-      const st = evalStockState(qty, minVal, maxVal);
-      return `
-      <div class="stock-item ${st.cls}" data-b="${b}">
-        <div class="stock-top">
-          <span class="blood-pill ${b.replace("+","pos").replace("-","neg")}">${b}</span>
-          <span class="stock-badge">${st.badge}</span>
-          <label class="switch"><input type="checkbox" data-b="${b}" ${status[b] ? "checked" : ""}><i></i><small>butuh donor</small></label>
-        </div>
-        <div class="stock-inputs">
-          <label><span>Stok</span><input class="input stock-val" data-b="${b}" type="number" min="0" value="${qty}"></label>
-          <label><span>Batas Bawah</span><input class="input stock-min" data-b="${b}" type="number" min="0" value="${minVal}"></label>
-          <label><span>Batas Atas</span><input class="input stock-max" data-b="${b}" type="number" min="1" value="${maxVal}"></label>
-        </div>
-      </div>`;
-    }).join("");
-
-    stockGrid.querySelectorAll(".stock-item").forEach(item => {
-      const b = item.dataset.b;
-      const updateLive = () => {
-        const q = parseInt(item.querySelector(".stock-val").value || "0", 10) || 0;
-        const mn = parseInt(item.querySelector(".stock-min").value || "0", 10) || 0;
-        const mx = parseInt(item.querySelector(".stock-max").value || "0", 10) || 0;
-        const st = evalStockState(q, mn, mx);
-        item.className = `stock-item ${st.cls}`;
-        item.querySelector(".stock-badge").innerHTML = st.badge;
-      };
-      item.querySelectorAll("input[type='number']").forEach(inp => inp.addEventListener("input", updateLive));
-    });
-  }
-  renderStock(App.profile);
-
-  page.querySelector("#save-stock").onclick = async () => {
-    const stock = {}, stock_min = {}, stock_max = {}, needs = {};
-    let rangeErr = false;
-    stockGrid.querySelectorAll(".stock-val").forEach(i => stock[i.dataset.b] = String(Math.max(0, parseInt(i.value || "0", 10) || 0)));
-    stockGrid.querySelectorAll(".stock-min").forEach(i => stock_min[i.dataset.b] = Math.max(0, parseInt(i.value || "0", 10) || 0));
-    stockGrid.querySelectorAll(".stock-max").forEach(i => stock_max[i.dataset.b] = Math.max(1, parseInt(i.value || "1", 10) || 1));
-    stockGrid.querySelectorAll(".switch input").forEach(i => needs[i.dataset.b] = i.checked);
-    BLOOD_TYPES.forEach(b => { if (stock_min[b] > stock_max[b]) rangeErr = true; });
-    if (rangeErr) return toast("Batas bawah tidak boleh lebih besar dari batas atas", "error");
-
-    const verified = String(App.profile.isVerified).toLowerCase() === "true";
-    await db.ref("Users/" + uid).update({ stock, stock_min, stock_max, stock_status: needs });
-    // sinkronkan normal_broadcasts
-=======
   function renderStock(hospUser) {
     const stock = hospUser.stock || {};
     const status = hospUser.stock_status || {};
@@ -178,29 +89,19 @@ registerRoute("hospital", (view) => {
     const verified = String(App.profile.isVerified).toLowerCase() === "true";
     await db.ref("Users/" + uid).update({ stock, stock_status: needs, stock_min: mins, stock_max: maxs });
     // sinkronkan normal_broadcasts — tandai golongan di bawah batas minimal otomatis
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     const anyNeed = Object.values(needs).some(v => v);
     if (verified && anyNeed) {
       await db.ref("normal_broadcasts/" + uid).set({
         status: "ACTIVE", hospitalId: uid, hospitalName: App.profile.name,
         locationLabel: `${App.profile.addressDistrict || ""}, ${App.profile.addressCity || ""}`.replace(/^, /, ""),
-<<<<<<< HEAD
-        needs, lat: App.profile.lat || 0, lng: App.profile.lng || 0, updatedAt: Date.now(),
-=======
         needs,
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
       });
       toast("Stok tersimpan & siaran rutin diperbarui", "success");
     } else {
       await db.ref("normal_broadcasts/" + uid).remove();
       toast("Stok tersimpan" + (!verified ? " (siaran rutin butuh akun terverifikasi)" : ""), "success");
     }
-<<<<<<< HEAD
-    App.profile = { ...App.profile, stock, stock_min, stock_max, stock_status: needs };
-    renderStock(App.profile);
-=======
     renderStock({ ...App.profile, stock, stock_status: needs, stock_min: mins, stock_max: maxs });
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
   };
 
   onValue(db.ref("emergency_requests").orderByChild("hospitalId").equalTo(uid), (snap) => {
@@ -215,11 +116,7 @@ registerRoute("hospital", (view) => {
         </div>
         <div class="req-main">
           <strong>${esc(r.message || "Permintaan darurat")}</strong>
-<<<<<<< HEAD
-          <small class="muted">${fmtDate(r.timestamp)} · ${fmtTime(r.timestamp)}</small>
-=======
           <small class="muted">${fmtDate(r.timestamp)} · ${fmtTime(r.timestamp)} · pendonor berjalan: ${r.donorOnWayCount || 0}</small>
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
           ${urgencyBadge(r.urgency)} ${statusBadge(r.status)}
         </div>
         ${r.status === "ACTIVE" ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Kelola Pelamar</a>` : ""}
@@ -228,8 +125,6 @@ registerRoute("hospital", (view) => {
   });
 });
 
-<<<<<<< HEAD
-=======
 // ---------------------------------------------------------------- RIWAYAT DONASI MASUK (RS)
 registerRoute("hospital/history", (view) => {
   const page = renderShell(view);
@@ -268,7 +163,6 @@ registerRoute("hospital/history", (view) => {
   });
 });
 
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
 // ---------------------------------------------------------------- BUAT PERMINTAAN
 registerRoute("hospital/create", (view) => {
   const page = renderShell(view);

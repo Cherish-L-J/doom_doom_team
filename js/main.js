@@ -6,10 +6,6 @@ auth.onAuthStateChanged((user) => {
     bindProfile(user.uid);
     // jika masih di halaman publik, tunggu profil lalu redirect (bindProfile memicu runRoute)
   } else {
-<<<<<<< HEAD
-    stopDonorLocationService();
-=======
->>>>>>> b1961ac7ed8963c89440a5eb69973faca370a575
     App.user = null;
     App.profile = null;
     if (App.profileRef) App.profileRef.off("value", App.profileListener);
