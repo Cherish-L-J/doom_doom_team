@@ -26,6 +26,8 @@ web/
   index.html      # shell SPA (hash router)
   landing.html    # landing page lama (showcase project)
   css/style.css   # seluruh styling
+  css/landing.css # styling khusus landing.html
+  js/landing.js   # interaksi landing (menu mobile, navbar scroll)
   js/
     config.js         # kredensial Firebase (dari google-services.json)
     chat-crypto.js    # AES-128-CBC — kompatibel dengan ChatCrypto.java

@@ -140,9 +140,15 @@ const DonorEligibility = (() => {
       return { eligible: false, badge: "Tidak layak", reason: "Anda telah mencapai batas maksimal 5 kali donor darah dalam 12 bulan terakhir." };
     }
 
-    // 7. Verifikasi akun
-    if (String(user.isVerified).toLowerCase() === "false") {
-      return { eligible: false, badge: "Tidak layak", reason: "Akun pendonor Anda belum terverifikasi." };
+    // 7. Verifikasi akun (pending / ditolak tidak boleh donor)
+    const verif = String(user.isVerified || "").toLowerCase();
+    if (verif === "false" || verif === "rejected") {
+      return {
+        eligible: false, badge: "Tidak layak",
+        reason: verif === "rejected"
+          ? "Verifikasi KYC akun Anda ditolak. Silakan perbaiki data dan ajukan verifikasi ulang."
+          : "Akun pendonor Anda belum terverifikasi."
+      };
     }
 
     return { eligible: true, badge: "Layak donor", reason: "Memenuhi seluruh kriteria donor darah." };

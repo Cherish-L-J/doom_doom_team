@@ -10,6 +10,7 @@ const App = {
   profileRef: null,    // listener aktif profil
   route: null,         // { name, params, query }
   cleanup: [],         // fungsi cleanup listener rute aktif
+  qrStop: null,        // fungsi stop scanner QR yang sedang aktif
 };
 
 function addRouteCleanup(fn) { App.cleanup.push(fn); }
@@ -51,6 +52,8 @@ function matchRoute(parts) {
 }
 
 function runRoute() {
+  // hentikan kamera scanner dari rute sebelumnya (hindari kamera menyala terus)
+  if (App.qrStop) { try { App.qrStop(); } catch (e) {} App.qrStop = null; }
   // bersihkan listener rute sebelumnya
   App.cleanup.forEach(fn => { try { fn(); } catch (e) {} });
   App.cleanup = [];
@@ -198,7 +201,7 @@ function toast(msg, type = "info") {
   setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 3200);
 }
 
-function modal({ title, body, actions, wide = false }) {
+function modal({ title, body, actions, wide = false, onClose }) {
   return new Promise(resolve => {
     const overlay = document.createElement("div");
     overlay.className = "overlay";
@@ -209,7 +212,11 @@ function modal({ title, body, actions, wide = false }) {
         <div class="modal-foot"></div>
       </div>`;
     document.body.appendChild(overlay);
-    const close = (val) => { overlay.remove(); resolve(val); };
+    const close = (val) => {
+      if (onClose) { try { onClose(val); } catch (e) {} }
+      overlay.remove();
+      resolve(val);
+    };
     overlay.querySelector(".modal-x").onclick = () => close(null);
     overlay.addEventListener("click", e => { if (e.target === overlay) close(null); });
     const bodyEl = overlay.querySelector(".modal-body");

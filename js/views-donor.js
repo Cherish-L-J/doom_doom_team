@@ -50,10 +50,15 @@ registerRoute("home", (view) => {
   // Kelayakan + chip status
   const refreshChips = (users, donorHistory) => {
     const e = DonorEligibility.evaluate(users, donorHistory, uid);
-    const verified = String(App.profile.isVerified).toLowerCase() === "true";
+    const verif = String(App.profile.isVerified || "").toLowerCase();
+    const verifyChip = verif === "true"
+      ? '<span class="chip chip-ok">✓ Terverifikasi KYC</span>'
+      : verif === "rejected"
+        ? '<span class="chip chip-danger">✕ KYC Ditolak</span>'
+        : '<span class="chip chip-warn">⏳ Menunggu KYC</span>';
     document.getElementById("elig-chips").innerHTML = `
       <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}</span>
-      ${verified ? '<span class="chip chip-ok">✓ Terverifikasi KYC</span>' : `<span class="chip chip-warn">⏳ Menunggu KYC</span>`}
+      ${verifyChip}
     `;
     const detail = document.getElementById("elig-detail");
     if (!e.eligible) { detail.style.display = ""; detail.textContent = e.reason; }
@@ -220,24 +225,58 @@ registerRoute("request", (view, params) => {
 async function applyToRequest(reqId, r) {
   const uid = App.user.uid;
   const btn = document.getElementById("btn-apply");
-  btn.disabled = true; btn.textContent = "Mendaftarkan…";
+  const resetBtn = () => {
+    if (btn) { btn.disabled = false; btn.textContent = "🩸 Saya Bersedia Donor"; }
+  };
+  if (btn) { btn.disabled = true; btn.textContent = "Memeriksa…"; }
   try {
     const root = (await db.ref("/").once("value")).val() || {};
-    const me = root.Users[uid] || {};
+    const users = root.Users || {};
+    const me = users[uid] || {};
+    const req = (root.emergency_requests || {})[reqId] || r;
+
+    if (!req || req.status !== "ACTIVE") {
+      toast("Permintaan ini sudah tidak aktif.", "error");
+      resetBtn(); return;
+    }
+
+    const myBlood = me.bloodType || App.profile.bloodType;
+    if (!BloodCompatibility.canDonateTo(myBlood, req.bloodType)) {
+      toast(`Golongan darah Anda (${myBlood || "-"}) tidak kompatibel dengan kebutuhan ${req.bloodType}.`, "error");
+      resetBtn(); return;
+    }
+
+    const elig = DonorEligibility.evaluate(users, root.donorHistory || {}, uid);
+    if (!elig.eligible) {
+      toast(elig.reason, "error");
+      resetBtn(); return;
+    }
+
+    // Satu donor hanya boleh punya satu proses donor aktif.
+    for (const rid in (root.applicants || {})) {
+      const a = (root.applicants[rid] || {})[uid];
+      if (a && ["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
+        toast(rid === reqId
+          ? "Anda sudah terdaftar pada permintaan ini."
+          : "Anda masih memiliki proses donor aktif di rumah sakit lain.", "error");
+        resetBtn(); return;
+      }
+    }
+
     const av = (root.available_donors || {})[uid] || {};
     let distKm = 0;
-    const h = (root.Users || {})[r.hospitalId] || {};
+    const h = users[req.hospitalId] || {};
     if (av.lat && h.lat && h.lat !== 0) distKm = haversineKm(av.lat, av.lng, h.lat, h.lng);
     await db.ref("applicants/" + reqId + "/" + uid).set({
       donorUid: uid,
       donorName: me.name || "Pendonor",
-      bloodType: me.bloodType || r.bloodType,
+      bloodType: me.bloodType || req.bloodType,
       totalDonation: me.totalDonation || 0,
       lastDonationDate: me.lastDonationDate || "Belum pernah donor",
       height: me.height || "-",
       weight: me.weight || "-",
       distanceKm: distKm,
-      hospitalName: r.hospitalName,
+      hospitalName: req.hospitalName,
       requestId: reqId,
       applyTime: Date.now(),
       status: "PENDING",
@@ -246,7 +285,7 @@ async function applyToRequest(reqId, r) {
     navigate("#/waiting/" + reqId);
   } catch (e) {
     toast("Gagal: " + e.message, "error");
-    btn.disabled = false; btn.textContent = "🩸 Saya Bersedia Donor";
+    resetBtn();
   }
 }
 
@@ -312,9 +351,11 @@ registerRoute("ticket", (view, params) => {
     };
 
     // rute & chat
+    let reqHospitalId = "";
     db.ref("emergency_requests/" + reqId).once("value").then(s => {
       const r = s.val();
       if (r && r.hospitalId) {
+        reqHospitalId = r.hospitalId;
         el.querySelector("#tk-route").href = `#/map?hospital=${r.hospitalId}`;
         el.querySelector("#tk-chat").href = `#/chat/${roomIdFor(uid, r.hospitalId)}`;
       }
@@ -324,6 +365,7 @@ registerRoute("ticket", (view, params) => {
       if (!await confirmDialog("Batalkan Kehadiran?", "Apakah Anda yakin ingin membatalkan kehadiran? RS akan diberi tahu bahwa Anda tidak bisa hadir.", "Ya, Batalkan")) return;
       const now = Date.now();
       await db.ref("donorHistory/" + uid).push({
+        hospitalId: reqHospitalId || "",
         hospitalName: a.hospitalName || "Rumah Sakit",
         bloodType: a.bloodType || "-",
         date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
@@ -396,7 +438,7 @@ registerRoute("checkin", (view) => {
       startBtn.disabled = true;
       App.qrStop = startQrScanner(video, (data) => {
         if (data.startsWith(HOSPITAL_QR_PREFIX)) {
-          if (App.qrStop) App.qrStop();
+          if (App.qrStop) { App.qrStop(); App.qrStop = null; }
           handleHospitalQr(data);
         }
       }, (err) => {
@@ -417,13 +459,27 @@ registerRoute("checkin", (view) => {
       let myReqId = null, myApp = null;
       for (const reqId in applicants) {
         const a = applicants[reqId][uid];
-        if (a && ["ARRIVED", "DONATING"].includes(a.status) && root.emergency_requests[reqId]?.hospitalId === hospitalUid) {
+        if (a && a.status === "DONATING" && root.emergency_requests?.[reqId]?.hospitalId === hospitalUid) {
           myReqId = reqId; myApp = a; break;
         }
       }
       const checkin = (root.checkins || {})[uid];
+      const checkinMatches = !!(
+        checkin &&
+        checkin.hospitalId === hospitalUid &&
+        checkin.status === "DONATING" &&
+        (!checkin.requestId || checkin.requestId === myReqId)
+      );
+      const checkinOk = !checkin || (
+        checkin.hospitalId === hospitalUid &&
+        (!checkin.requestId || checkin.requestId === myReqId)
+      );
+      // Hanya boleh menyelesaikan sesi di RS tempat pendonor terdaftar & berstatus DONATING.
+      if ((!myReqId && !checkinMatches) || (myReqId && !checkinOk)) {
+        return toast("QR ini bukan dari rumah sakit tempat Anda terdaftar, atau sesi donor belum aktif.", "error");
+      }
       const hospital = (root.Users || {})[hospitalUid] || {};
-      const bloodType = (myApp && myApp.bloodType) || App.profile.bloodType || "—";
+      const bloodType = (myApp && myApp.bloodType) || (checkin && checkin.bloodType) || App.profile.bloodType || "—";
       const arriveTime = (checkin && checkin.arriveTime) || fmtTime(Date.now());
 
       const now = Date.now();
@@ -446,6 +502,7 @@ registerRoute("checkin", (view) => {
 
       // 2. donorHistory BERHASIL
       await db.ref("donorHistory/" + uid).push({
+        hospitalId: hospitalUid,
         hospitalName: hospital.name || "Rumah Sakit", bloodType,
         date: today, arriveTime, requestId: myReqId || "", timestamp: now,
       });

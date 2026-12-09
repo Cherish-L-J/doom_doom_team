@@ -17,7 +17,11 @@ registerRoute("hospital", (view) => {
       <p>Dashboard manajemen stok & siaran kebutuhan darah.</p>
       <div class="chip-row">
         <span class="chip">🕒 ${esc(App.profile.openTime || "-")} – ${esc(App.profile.closeTime || "-")}</span>
-        ${String(App.profile.isVerified).toLowerCase() === "true" ? '<span class="chip chip-ok">✓ Terverifikasi</span>' : '<span class="chip chip-warn">⏳ Menunggu KYC</span>'}
+        ${String(App.profile.isVerified).toLowerCase() === "true"
+          ? '<span class="chip chip-ok">✓ Terverifikasi</span>'
+          : String(App.profile.isVerified).toLowerCase() === "rejected"
+            ? '<span class="chip chip-danger">✕ KYC Ditolak</span>'
+            : '<span class="chip chip-warn">⏳ Menunggu KYC</span>'}
       </div>
     </section>
 
@@ -135,14 +139,17 @@ registerRoute("hospital/history", (view) => {
 
   onValue(db.ref("/"), (snap) => {
     const root = snap.val() || {};
-    const checkins = root.checkins || {};
     const donorHistory = root.donorHistory || {};
     const users = root.Users || {};
     const rows = [];
     for (const dUid in donorHistory) {
       for (const [k, h] of Object.entries(donorHistory[dUid])) {
         const donor = users[dUid] || {};
-        if (h.hospitalName === myName || (checkins[dUid] && checkins[dUid].hospitalId === App.user.uid)) {
+        // Utamakan hospitalId. Fallback nama hanya untuk data lama yang belum punya hospitalId.
+        const belongs = h.hospitalId
+          ? h.hospitalId === App.user.uid
+          : h.hospitalName === myName;
+        if (belongs) {
           rows.push({ ...h, donorName: donor.name || h.donorName || dUid.slice(0, 8), donorUid: dUid });
         }
       }
@@ -339,16 +346,25 @@ registerRoute("hospital/applicants", (view, params) => {
 
     // batalkan siaran
     el.querySelector("#ap-cancel-broadcast").onclick = async () => {
-      if (!await confirmDialog("Batalkan siaran darurat?", "Seluruh pelamar akan diberi status DIBATALKAN dan dicatat di riwayat mereka.", "Ya, Batalkan Siaran")) return;
+      if (!await confirmDialog("Batalkan siaran darurat?", "Pelamar yang masih aktif akan diberi status DIBATALKAN. Pendonor yang sudah selesai tidak diubah.", "Ya, Batalkan Siaran")) return;
       const now = Date.now();
-      await db.ref("emergency_requests/" + reqId).update({ status: "CANCELLED", cancelledAt: now });
+      await db.ref("emergency_requests/" + reqId).update({
+        status: "CANCELLED",
+        cancelledAt: now,
+        donorOnWayCount: 0,
+        selectedDonorUid: null,
+      });
       await db.ref("broadcast_notifications/" + reqId).remove();
       const appsAll = (root.applicants || {})[reqId] || {};
+      const terminal = ["COMPLETED", "NOT_ELIGIBLE", "REJECTED", "CANCELLED"];
       for (const dUid in appsAll) {
         const a = appsAll[dUid];
-        await db.ref("applicants/" + reqId + "/" + dUid + "/status").set("CANCELLED");
-        await db.ref("checkins/" + dUid).remove();
+        if (!a || terminal.includes(a.status)) continue; // jangan rusak data yang sudah selesai
+        await db.ref("applicants/" + reqId + "/" + dUid).update({ status: "CANCELLED", cancelledAt: now });
+        const c = (root.checkins || {})[dUid];
+        if (c && c.requestId === reqId) await db.ref("checkins/" + dUid).remove();
         await db.ref("donorHistory/" + dUid).push({
+          hospitalId: App.user.uid,
           hospitalName: r.hospitalName, bloodType: a.bloodType || "-",
           date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
           requestId: reqId, status: "DIBATALKAN",
@@ -417,7 +433,7 @@ registerRoute("hospital/scan", (view) => {
     App.qrStop = startQrScanner(page.querySelector("#scan-video"), (data) => {
       const uid = data.trim();
       if (uid.length > 20) {
-        if (App.qrStop) App.qrStop();
+        if (App.qrStop) { App.qrStop(); App.qrStop = null; }
         lookupDonor(uid);
       }
     }, (err) => { toast("Kamera tidak dapat diakses: " + err.message, "error"); btn.disabled = false; });
@@ -516,6 +532,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
   const reqId = (query && query.req) || "";
   const page = renderShell(view);
   const uid = App.user.uid;
+  let rendered = false;
 
   onValue(db.ref("/"), (snap) => {
     const root = snap.val() || {};
@@ -537,10 +554,19 @@ registerRoute("hospital/checkup", (view, params, query) => {
     }
     const st = (app && app.status) || (checkin && checkin.status) || "ARRIVED";
 
+    // Jangan render ulang form saat ada perubahan DB lain (mis. stok/lokasi),
+    // karena input checkup yang sedang diisi akan hilang. Cukup perbarui badge status.
+    if (rendered) {
+      const badge = page.querySelector("#ck-status");
+      if (badge) badge.innerHTML = statusBadge(st);
+      return;
+    }
+    rendered = true;
+
     page.innerHTML = `
       <div class="card"><div class="card-inner">
         <h3>🩺 Checkup Pendonor</h3>
-        <p><strong>${esc(donor.name)}</strong> <span class="blood-pill sm ${String(donor.bloodType).replace("+","pos").replace("-","neg")}">${esc(donor.bloodType)}</span> · ${statusBadge(st)}</p>
+        <p><strong>${esc(donor.name)}</strong> <span class="blood-pill sm ${String(donor.bloodType).replace("+","pos").replace("-","neg")}">${esc(donor.bloodType)}</span> · <span id="ck-status">${statusBadge(st)}</span></p>
         <form id="ck" class="form">
           <div class="grid3">
             <label class="field"><span>Sistolik (mmHg)</span><input class="input ckf" id="ck-sys" type="number" required></label>
@@ -624,6 +650,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
             offlineDeferralReason: "Belum lolos pemeriksaan kesehatan pra-donor",
           });
           await db.ref("donorHistory/" + donorUid).push({
+            hospitalId: App.user.uid,
             hospitalName: App.profile.name, bloodType: donor.bloodType || "-",
             date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
             requestId: reqId || "", status: "GAGAL",
@@ -635,7 +662,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
             ? `🩺 Hasil checkup: LOLOS. Anda dinyatakan layak mendonor. Proses pengambilan darah dimulai.`
             : `🩺 Hasil checkup: BELUM LAYAK. ${reasons.join(" ")} Anda dapat mencoba kembali setelah 24 jam.`);
         toast(eligible ? "Pendonor layak donor — proses donor dimulai." : "Pendonor belum layak. Diberi tangguhan 24 jam.", eligible ? "success" : "error");
-        navigate("#/hospital/applicants/" + (reqId || ""));
+        navigate(reqId ? "#/hospital/applicants/" + reqId : "#/hospital");
       };
 
       if (eligible) {

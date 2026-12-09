@@ -199,7 +199,8 @@ registerRoute("admin/map", (view) => {
     let stop = null;
     modal({
       title: "Pindai QR Pendonor", body, wide: true,
-      actions: [{ label: "Tutup", onClick: () => { if (stop) stop(); } }],
+      onClose: () => { if (stop) stop(); },
+      actions: [{ label: "Tutup" }],
     });
     const video = body.querySelector("#scan-video");
     stop = startQrScanner(video, (data) => {
@@ -212,6 +213,7 @@ registerRoute("admin/map", (view) => {
         const snap = await db.ref("Users/" + donorUid).once("value");
         const u = snap.val();
         if (!u) return toast("Pengguna tidak ditemukan", "error");
+        if (stop) stop();
         const ov = body.closest(".overlay"); if (ov) ov.remove();
         const b = document.createElement("div");
         b.innerHTML = `
