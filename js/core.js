@@ -4,6 +4,10 @@ firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
 const db = firebase.database();
 
+// Pastikan sesi login tersimpan di localStorage (bertahan setelah reload/tutup tab).
+// Ini mencegah Firebase kehilangan sesi saat halaman di-reload.
+auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+
 const App = {
   user: null,          // Firebase Auth user
   profile: null,       // /Users/{uid}
@@ -22,6 +26,54 @@ function onValue(ref, cb, errCb) {
 function onChildAdded(ref, cb) {
   const l = ref.on("child_added", cb);
   addRouteCleanup(() => ref.off("child_added", l));
+}
+
+// Dengarkan beberapa sub-node (bukan root "/") lalu gabungkan menjadi satu
+// objek agar view tidak perlu membaca seluruh database.
+function onNodes(spec, cb, errCb) {
+  const state = {};
+  spec.forEach(({ key, path }) => {
+    const ref = db.ref(path);
+    onValue(ref, (snap) => {
+      let target = state;
+      for (let i = 0; i < key.length - 1; i++) {
+        if (!target[key[i]] || typeof target[key[i]] !== "object") target[key[i]] = {};
+        target = target[key[i]];
+      }
+      target[key[key.length - 1]] = snap.val();
+      cb(state);
+    }, errCb);
+  });
+}
+
+// Versi sekali-baca dari onNodes (untuk validasi sebelum menulis).
+async function readNodes(spec) {
+  const state = {};
+  await Promise.all(spec.map(async ({ key, path }) => {
+    const snap = await db.ref(path).once("value");
+    let target = state;
+    for (let i = 0; i < key.length - 1; i++) {
+      if (!target[key[i]] || typeof target[key[i]] !== "object") target[key[i]] = {};
+      target = target[key[i]];
+    }
+    target[key[key.length - 1]] = snap.val();
+  }));
+  return state;
+}
+
+// Foto KYC tidak boleh berada di /Users karena node itu dapat dibaca semua
+// pengguna terautentikasi. Pindahkan ke /PrivateUsers (hanya pemilik & admin).
+const KYC_PHOTO_FIELDS = ["ktpPhotoBase64", "selfiePhotoBase64", "licensePhotoBase64"];
+async function migrateKycPhotos(uid, profile) {
+  if (!uid || !profile) return;
+  const present = KYC_PHOTO_FIELDS.filter(f => profile[f]);
+  if (!present.length) return;
+  const photos = {}, clear = {};
+  present.forEach(f => { photos[f] = profile[f]; clear[f] = null; });
+  try {
+    await db.ref("PrivateUsers/" + uid).update(photos);
+    await db.ref("Users/" + uid).update(clear);
+  } catch (e) { /* biarkan alur utama berjalan bila rules lama melarang */ }
 }
 
 // ---------------------------------------------------------------- Navigasi
@@ -52,6 +104,10 @@ function matchRoute(parts) {
 }
 
 function runRoute() {
+  // Jika auth Firebase belum selesai dicek, tahan — jangan redirect ke login dulu.
+  // _authResolved di-set oleh main.js saat onAuthStateChanged pertama kali dipanggil.
+  if (typeof _authResolved !== "undefined" && !_authResolved) return;
+
   // hentikan kamera scanner dari rute sebelumnya (hindari kamera menyala terus)
   if (App.qrStop) { try { App.qrStop(); } catch (e) {} App.qrStop = null; }
   // bersihkan listener rute sebelumnya
@@ -116,23 +172,28 @@ window.addEventListener("storage", (e) => {
 
 // ---------------------------------------------------------------- Profil realtime
 function bindProfile(uid) {
-  // Jangan pasang listener ganda untuk uid yang sama (mis. main.js + views-auth).
+  // Jangan pasang listener ganda untuk uid yang sama.
   if (App.profileRef && App.profileRef.key === uid) return;
   if (App.profileRef) { App.profileRef.off("value", App.profileListener); }
+
   App.profileRef = db.ref("Users/" + uid);
+
+  // Listener realtime: update App.profile setiap ada perubahan.
+  // Hanya re-render halaman jika user masih di halaman publik (login/register)
+  // karena view lain punya listener Firebase sendiri dan reaktif sendiri.
   App.profileListener = App.profileRef.on("value", snap => {
-    App.profile = snap.val();
-    if (!App.profile) return;
-    // Admin punya alur navigasi sendiri (dipicu oleh runRoute setelah profil siap).
-    if (App.profile.role === "ADMIN") return;
+    const updated = snap.val();
+    if (!updated) return;
+    App.profile = updated;
+    // Migrasi otomatis foto KYC lama dari /Users ke /PrivateUsers.
+    migrateKycPhotos(uid, updated);
     document.dispatchEvent(new CustomEvent("profile-updated"));
     const current = parseHash();
     if (["login", "register"].includes(current.name)) runRoute();
   });
 
-  // Registrasi menulis profil tak lama setelah akun Auth dibuat. Beri beberapa
-  // kesempatan sebelum menyimpulkan profil benar-benar tidak ada, agar tidak
-  // ter-logout karena race condition.
+  // One-time load saat pertama kali: tunggu profil lalu jalankan router.
+  // Ini yang menentukan halaman apa yang dirender setelah reload.
   const MAX_PROFILE_RETRIES = 10;
   const RETRY_DELAY_MS = 300;
   const loadProfile = (attempt) => {
@@ -140,9 +201,8 @@ function bindProfile(uid) {
       if (!App.user || App.user.uid !== uid) return; // sudah logout / ganti akun
       App.profile = snap.val();
       if (App.profile) {
-        const cur = parseHash();
-        if (cur.name === "login" || cur.name === "register") runRoute();
-        else if (!["map", "chat"].includes(cur.name)) runRoute();
+        // Profil siap — render halaman yang sesuai dengan URL saat ini.
+        runRoute();
         return;
       }
       if (attempt < MAX_PROFILE_RETRIES) {

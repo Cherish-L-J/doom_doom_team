@@ -137,8 +137,10 @@ registerRoute("hospital/history", (view) => {
     <div class="section-head"><h3>📜 Riwayat Donasi Masuk</h3><small class="muted">Pendonor yang menyelesaikan donasi di ${esc(myName)}</small></div>
     <div id="h-hist" class="feed"></div>`;
 
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
+  onNodes([
+    { key: ["donorHistory"], path: "donorHistory" },
+    { key: ["Users"], path: "Users" },
+  ], (root) => {
     const donorHistory = root.donorHistory || {};
     const users = root.Users || {};
     const rows = [];
@@ -263,8 +265,11 @@ registerRoute("hospital/applicants", (view, params) => {
   page.innerHTML = `<div id="ap"></div>`;
   const el = page.querySelector("#ap");
 
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
+  onNodes([
+    { key: ["emergency_requests", reqId], path: "emergency_requests/" + reqId },
+    { key: ["Users"], path: "Users" },
+    { key: ["applicants", reqId], path: "applicants/" + reqId },
+  ], (root) => {
     const r = (root.emergency_requests || {})[reqId];
     if (!r) { el.innerHTML = `<div class="card"><div class="card-inner">Siaran tidak ditemukan.</div></div>`; return; }
     if (r.hospitalId !== App.user.uid && App.profile.role !== "ADMIN") {
@@ -379,10 +384,13 @@ registerRoute("hospital/applicants", (view, params) => {
     if (!App._trackListener) {
       App._trackListener = true;
       addRouteCleanup(() => { App._trackListener = false; });
-      onValue(db.ref("/"), (snap2) => {
+      onNodes([
+        { key: ["emergency_requests", reqId], path: "emergency_requests/" + reqId },
+        { key: ["Users"], path: "Users" },
+        { key: ["available_donors"], path: "available_donors" },
+      ], (root2) => {
         const trackEl = el.querySelector("#ap-selected");
         if (!trackEl) return;
-        const root2 = snap2.val() || {};
         const r2 = (root2.emergency_requests || {})[reqId] || {};
         const selUid = r2.selectedDonorUid;
         const hosp2 = (root2.Users || {})[r2.hospitalId] || {};
@@ -446,7 +454,11 @@ registerRoute("hospital/scan", (view) => {
     const resEl = page.querySelector("#scan-result");
     if (!donorUid) return toast("UID kosong", "error");
     try {
-      const root = (await db.ref("/").once("value")).val() || {};
+      const root = await readNodes([
+        { key: ["Users", donorUid], path: "Users/" + donorUid },
+        { key: ["applicants"], path: "applicants" },
+        { key: ["emergency_requests"], path: "emergency_requests" },
+      ]);
       const user = (root.Users || {})[donorUid];
       if (!user) { resEl.innerHTML = `<div class="banner danger">Pendonor tidak ditemukan di sistem.</div>`; return; }
       if (user.role !== "DONOR") { resEl.innerHTML = `<div class="banner danger">Akun ini bukan pendonor.</div>`; return; }
@@ -524,6 +536,10 @@ async function appendHospitalMessage(hospitalUid, hospitalName, donorUid, donorN
   if (requestId) updates.requestId = requestId;
   updates.lastMessage = text; updates.lastTime = now;
   await db.ref("chats/" + chatId).update(updates);
+  await Promise.all([
+    db.ref("userChats/" + hospitalUid + "/" + chatId).set(true),
+    db.ref("userChats/" + donorUid + "/" + chatId).set(true),
+  ]);
   await db.ref("chats/" + chatId + "/messages").push({
     senderId: hospitalUid, senderRole: "HOSPITAL", text, timestamp: now, timeStr: fmtTime(now),
   });
@@ -537,8 +553,15 @@ registerRoute("hospital/checkup", (view, params, query) => {
   const uid = App.user.uid;
   let rendered = false;
 
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
+  const checkupSpec = [
+    { key: ["Users", donorUid], path: "Users/" + donorUid },
+    { key: ["checkins", donorUid], path: "checkins/" + donorUid },
+  ];
+  if (reqId) {
+    checkupSpec.push({ key: ["applicants", reqId], path: "applicants/" + reqId });
+    checkupSpec.push({ key: ["emergency_requests", reqId], path: "emergency_requests/" + reqId });
+  }
+  onNodes(checkupSpec, (root) => {
     const donor = (root.Users || {})[donorUid];
     const checkin = (root.checkins || {})[donorUid];
     const app = reqId ? ((root.applicants || {})[reqId] || {})[donorUid] : null;

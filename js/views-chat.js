@@ -102,16 +102,19 @@ registerRoute("chat", (view, params) => {
     listHost.innerHTML = `<div class="card"><div class="card-inner loading">Memuat percakapan…</div></div>`;
   }
 
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
-    const users = root.Users || {};
-    const chats = root.chats || {};
-    const mine = Object.entries(chats).filter(([id]) => id.split("_").includes(uid));
+  const chatsData = {};
+  const attached = new Set();
+  let users = {};
+
+  function renderList() {
+    const mine = Object.entries(chatsData)
+      .filter(([id]) => role === "ADMIN" || id.split("_").includes(uid));
 
     const items = mine
       .sort((a, b) => (b[1].lastTime || 0) - (a[1].lastTime || 0))
       .map(([id, c]) => {
-        const partnerUid = id.split("_").find(p => p !== uid);
+        const parts = id.split("_");
+        const partnerUid = parts.find(p => p !== uid) || parts[0];
         const partner = users[partnerUid] || {};
         const pRole = partner.role;
         const roleIcon = pRole === "HOSPITAL" ? "🏥" : pRole === "ADMIN" ? "🛡️" : "🩸";
@@ -159,6 +162,34 @@ registerRoute("chat", (view, params) => {
         chatListCache = { uid, html: listHost.innerHTML, at: Date.now() };
       }
     });
+  }
+
+  function attachChat(id) {
+    if (!id || attached.has(id)) return;
+    attached.add(id);
+    onValue(db.ref("chats/" + id), (snap) => {
+      const c = snap.val();
+      if (c) chatsData[id] = c; else delete chatsData[id];
+      renderList();
+    });
+  }
+
+  // Profil untuk nama/ikon lawan bicara.
+  db.ref("Users").once("value").then(snap => {
+    users = snap.val() || {};
+    renderList();
+  }).catch(() => {});
+
+  // Daftar chat dari index /userChats (admin melihat semua index).
+  const indexRef = role === "ADMIN" ? db.ref("userChats") : db.ref("userChats/" + uid);
+  onValue(indexRef, (snap) => {
+    const val = snap.val() || {};
+    if (role === "ADMIN") {
+      Object.keys(val).forEach(u => Object.keys(val[u] || {}).forEach(attachChat));
+    } else {
+      Object.keys(val).forEach(attachChat);
+    }
+    renderList();
   }, () => {
     // Jangan hapus cache saat snapshot gagal: tampilkan pesan di bawah daftar lama.
     if (!chatListCache.html || chatListCache.uid !== uid) {
@@ -169,6 +200,15 @@ registerRoute("chat", (view, params) => {
     }
     toast("Gagal memuat daftar percakapan.", "error");
   });
+
+  // Kompatibilitas data lama: percakapan yang belum punya index tetap tampil
+  // bila rules mengizinkan pembacaan /chats.
+  db.ref("chats").once("value").then(snap => {
+    Object.entries(snap.val() || {}).forEach(([id]) => {
+      if (role === "ADMIN" || id.split("_").includes(uid)) attachChat(id);
+    });
+    renderList();
+  }).catch(() => {});
 
   // Mulai Chat baru (pilihan Pendonor & RS dengan pencarian nama/golongan darah/kota)
   const newBtn = page.querySelector("#chat-new");
@@ -354,6 +394,11 @@ function renderChatRoom(view, roomIdParam) {
         ...payload,
       });
       await db.ref("chats/" + roomId).update(roomUpdate);
+      // Index percakapan agar daftar chat dapat dimuat tanpa membaca /chats.
+      await Promise.all([
+        db.ref("userChats/" + uid + "/" + roomId).set(true),
+        db.ref("userChats/" + partnerUid + "/" + roomId).set(true),
+      ]);
     } catch (err) {
       toast("Gagal mengirim: " + (err.message || err), "error");
     }
@@ -1619,6 +1664,14 @@ function mountRadarMap(page, opts = {}) {
     }
   }
 
+  // Baca hanya node peta yang dibutuhkan (bukan root "/").
+  const readMapRoot = () => readNodes([
+    { key: ["Users"], path: "Users" },
+    { key: ["available_donors"], path: "available_donors" },
+    { key: ["normal_broadcasts"], path: "normal_broadcasts" },
+    { key: ["emergency_requests"], path: "emergency_requests" },
+  ]);
+
   async function runRadarScan() {
     if (disposed) return;
     const btn = page.querySelector("#mc-radar-scan");
@@ -1632,9 +1685,9 @@ function mountRadarMap(page, opts = {}) {
     map.panTo([center.lat, center.lng], { animate: true });
     showRadarPulse(center.lat, center.lng);
 
-    let rootSnap = null;
+    let root = null;
     try {
-      rootSnap = await db.ref("/").once("value");
+      root = await readMapRoot();
     } catch (err) {
       if (!disposed) {
         btn.disabled = false;
@@ -1652,7 +1705,7 @@ function mountRadarMap(page, opts = {}) {
       pill.hidden = true;
       btn.disabled = false;
       btn.textContent = "📡 Pindai RS & Pendonor Sekitar";
-      renderDataOnMap(rootSnap.val() || {}, true);
+      renderDataOnMap(root, true);
       toast(`Pemindaian selesai (${selectedBlood})`, "success");
     }, 1300);
   }
@@ -1671,8 +1724,8 @@ function mountRadarMap(page, opts = {}) {
   // Inisialisasi awal: deteksi GPS + muat marker awal
   setUserLocation(userLocation.lat, userLocation.lng, false, false);
   detectLocation(false);
-  db.ref("/").once("value").then(s => {
-    if (!disposed) renderDataOnMap(s.val() || {}, false);
+  readMapRoot().then(root => {
+    if (!disposed) renderDataOnMap(root, false);
   }).catch(() => {
     if (!disposed) toast("Data peta belum dapat dimuat. Periksa koneksi Firebase.", "error");
   });
@@ -1680,9 +1733,9 @@ function mountRadarMap(page, opts = {}) {
   // Donor live tracking & reload
   let watcher = null;
   const reloadBtn = page.querySelector("#mc-reload");
-  if (reloadBtn) reloadBtn.onclick = () => db.ref("/").once("value").then(s => {
+  if (reloadBtn) reloadBtn.onclick = () => readMapRoot().then(root => {
     if (disposed) return;
-    renderDataOnMap(s.val() || {}, true);
+    renderDataOnMap(root, true);
     toast("Data peta dimuat ulang");
   });
 
@@ -1699,8 +1752,8 @@ function mountRadarMap(page, opts = {}) {
             name: App.profile.name, bloodType: App.profile.bloodType,
             lat: pos.coords.latitude, lng: pos.coords.longitude, updatedAt: Date.now(),
           }).catch(() => {});
-          db.ref("/").once("value").then(s => {
-            if (!disposed) renderDataOnMap(s.val() || {}, false);
+          readMapRoot().then(root => {
+            if (!disposed) renderDataOnMap(root, false);
           });
         }, () => {
           if (!disposed) toast("Gagal melacak lokasi", "error");

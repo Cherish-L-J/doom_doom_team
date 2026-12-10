@@ -75,9 +75,19 @@ registerRoute("admin", (view) => {
   }, 1000);
   addRouteCleanup(() => clearInterval(timerInt));
 
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
+  onNodes([
+    { key: ["Users"], path: "Users" },
+    { key: ["PrivateUsers"], path: "PrivateUsers" },
+    { key: ["emergency_requests"], path: "emergency_requests" },
+    { key: ["normal_broadcasts"], path: "normal_broadcasts" },
+    { key: ["chats"], path: "chats" },
+  ], (root) => {
     const users = root.Users || {};
+    const priv = root.PrivateUsers || {};
+    // Pindahkan sisa foto lama yang masih tersimpan di /Users.
+    Object.entries(users).forEach(([id, u]) => migrateKycPhotos(id, u));
+    // Gabungkan foto KYC dari /PrivateUsers untuk keperluan verifikasi admin.
+    Object.keys(priv).forEach(id => { users[id] = { ...(users[id] || {}), ...priv[id] }; });
 
     let pendingKyc = 0, donorCount = 0, hospCount = 0;
     Object.values(users).forEach(u => {
@@ -390,8 +400,14 @@ registerRoute("admin/kyc", (view, params, query) => {
     </div>
     <div id="kyc-list" class="feed"></div>`;
 
-  onValue(db.ref("Users"), (snap) => {
-    const users = snap.val() || {};
+  onNodes([
+    { key: ["Users"], path: "Users" },
+    { key: ["PrivateUsers"], path: "PrivateUsers" },
+  ], (root) => {
+    const users = root.Users || {};
+    Object.keys(root.PrivateUsers || {}).forEach(id => {
+      users[id] = { ...(users[id] || {}), ...root.PrivateUsers[id] };
+    });
     const allNonAdmin = Object.values(users).filter(u => u && u.role !== "ADMIN");
     const counts = { PENDING: 0, VERIFIED: 0, REJECTED: 0, ALL: allNonAdmin.length };
     allNonAdmin.forEach(u => { counts[kycStatusOf(u)]++; });

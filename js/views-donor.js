@@ -68,9 +68,15 @@ registerRoute("home", (view) => {
   const feedEl = page.querySelector("#feed");
   const bloodType = App.profile.bloodType;
 
-  const rootRef = db.ref("/");
-  onValue(rootRef, (snap) => {
-    const root = snap.val() || {};
+  // Baca hanya node yang dibutuhkan (bukan root "/"), agar rules bisa
+  // melarang pembacaan seluruh database.
+  onNodes([
+    { key: ["Users", uid], path: "Users/" + uid },
+    { key: ["donorHistory", uid], path: "donorHistory/" + uid },
+    { key: ["applicants"], path: "applicants" },
+    { key: ["emergency_requests"], path: "emergency_requests" },
+    { key: ["normal_broadcasts"], path: "normal_broadcasts" },
+  ], (root) => {
     const elig = refreshChips(root.Users || {}, root.donorHistory || {});
 
     // Ongoing donation (aplikasi aktif pendonor)
@@ -230,7 +236,15 @@ async function applyToRequest(reqId, r) {
   };
   if (btn) { btn.disabled = true; btn.textContent = "Memeriksa…"; }
   try {
-    const root = (await db.ref("/").once("value")).val() || {};
+    const spec = [
+      { key: ["Users", uid], path: "Users/" + uid },
+      { key: ["donorHistory", uid], path: "donorHistory/" + uid },
+      { key: ["emergency_requests", reqId], path: "emergency_requests/" + reqId },
+      { key: ["applicants"], path: "applicants" },
+      { key: ["available_donors", uid], path: "available_donors/" + uid },
+    ];
+    if (r.hospitalId) spec.push({ key: ["Users", r.hospitalId], path: "Users/" + r.hospitalId });
+    const root = await readNodes(spec);
     const users = root.Users || {};
     const me = users[uid] || {};
     const req = (root.emergency_requests || {})[reqId] || r;
@@ -454,7 +468,12 @@ registerRoute("checkin", (view) => {
     if (!hospitalUid) return toast("QR tidak valid", "error");
     try {
       // cari applicant aktif donor
-      const root = (await db.ref("/").once("value")).val() || {};
+      const root = await readNodes([
+        { key: ["applicants"], path: "applicants" },
+        { key: ["emergency_requests"], path: "emergency_requests" },
+        { key: ["checkins", uid], path: "checkins/" + uid },
+        { key: ["Users", hospitalUid], path: "Users/" + hospitalUid },
+      ]);
       const applicants = root.applicants || {};
       let myReqId = null, myApp = null;
       for (const reqId in applicants) {
@@ -517,8 +536,10 @@ registerRoute("checkin", (view) => {
   }
 
   // pantau applicant aktif + checkins
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
+  onNodes([
+    { key: ["applicants"], path: "applicants" },
+    { key: ["checkins", uid], path: "checkins/" + uid },
+  ], (root) => {
     const applicants = root.applicants || {};
     let reqId = null, app = null;
     for (const r in applicants) {
@@ -543,10 +564,8 @@ registerRoute("result", (view, params) => {
   const reqId = params[0];
   const page = renderShell(view);
   const uid = App.user.uid;
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
-    const users = root.Users || {};
-    const hist = (root.donorHistory || {})[uid] || {};
+  onValue(db.ref("donorHistory/" + uid), (snap) => {
+    const hist = snap.val() || {};
     const entries = Object.values(hist).filter(h => !reqId || h.requestId === reqId);
     const latest = entries.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
     const success = !!latest && (!latest.status || String(latest.status).toUpperCase() === "BERHASIL");
@@ -581,8 +600,10 @@ registerRoute("history", (view) => {
     <div class="section-head"><h3>📜 Riwayat Donasi</h3></div>
     <div id="hist-list" class="feed"></div>`;
 
-  onValue(db.ref("/"), (snap) => {
-    const root = snap.val() || {};
+  onNodes([
+    { key: ["donorHistory", uid], path: "donorHistory/" + uid },
+    { key: ["applicants"], path: "applicants" },
+  ], (root) => {
     const hist = (root.donorHistory || {})[uid] || {};
     const applicants = root.applicants || {};
     const inProgress = [];
@@ -810,10 +831,10 @@ registerRoute("verify", (view) => {
   const page = renderShell(view);
   const p = App.profile;
   const state = String(p.isVerified).toLowerCase();
-
-  const docs = p.role === "HOSPITAL"
-    ? [["Foto Izin", p.licensePhotoBase64]]
-    : [["Foto KTP", p.ktpPhotoBase64], ["Selfie", p.selfiePhotoBase64]];
+  let priv = {};
+  const docs = () => p.role === "HOSPITAL"
+    ? [["Foto Izin", priv.licensePhotoBase64]]
+    : [["Foto KTP", priv.ktpPhotoBase64], ["Selfie", priv.selfiePhotoBase64]];
 
   page.innerHTML = `
     <div class="card"><div class="card-inner">
@@ -822,8 +843,8 @@ registerRoute("verify", (view) => {
       ${state === "false" ? `<div class="banner warn">⏳ Dokumen Anda sedang <strong>dalam peninjauan admin</strong>. Proses verifikasi biasanya 1–2 hari kerja. Anda tetap dapat menjelajah feed darurat.</div>` : ""}
       ${state === "rejected" ? `<div class="banner danger">${p.needsRevision ? "📝 Verifikasi <strong>PERLU REVISI</strong>." : "❌ Verifikasi <strong>DITOLAK</strong>."}<br><small>${esc(p.rejectionReason || p.verificationNote || "Silakan periksa kembali dokumen Anda.")}</small></div>` : ""}
       <h4 class="form-sub">Dokumen Terkirim</h4>
-      <div class="doc-grid">
-        ${docs.map(([label, b64]) => `
+      <div class="doc-grid" id="doc-grid">
+        ${docs().map(([label, b64]) => `
           <div class="doc-thumb">
             <small>${label}</small>
             ${b64 ? `<img src="data:image/jpeg;base64,${b64}" alt="${label}">` : `<div class="doc-missing">Belum ada</div>`}
@@ -840,16 +861,29 @@ registerRoute("verify", (view) => {
         </form>` : ""}
     </div></div>`;
 
+  // Foto KYC disimpan terpisah di /PrivateUsers (hanya pemilik & admin).
+  db.ref("PrivateUsers/" + uid).once("value").then(s => {
+    priv = s.val() || {};
+    const grid = page.querySelector("#doc-grid");
+    if (grid) grid.innerHTML = docs().map(([label, b64]) => `
+      <div class="doc-thumb">
+        <small>${label}</small>
+        ${b64 ? `<img src="data:image/jpeg;base64,${b64}" alt="${label}">` : `<div class="doc-missing">Belum ada</div>`}
+      </div>`).join("");
+  }).catch(() => {});
+
   const form = page.querySelector("#resubmit");
   if (form) form.onsubmit = async (e) => {
     e.preventDefault();
     const updates = { isVerified: "false", rejectionReason: "", needsRevision: false, verificationSubmittedAt: Date.now() };
+    const photos = {};
     const ktp = form.querySelector("#rs-ktp"), selfie = form.querySelector("#rs-selfie"), lic = form.querySelector("#rs-doc");
     try {
-      if (ktp && ktp.files[0]) updates.ktpPhotoBase64 = await fileToScaledBase64(ktp.files[0]);
-      if (selfie && selfie.files[0]) updates.selfiePhotoBase64 = await fileToScaledBase64(selfie.files[0]);
-      if (lic && lic.files[0]) updates.licensePhotoBase64 = await fileToScaledBase64(lic.files[0]);
+      if (ktp && ktp.files[0]) photos.ktpPhotoBase64 = await fileToScaledBase64(ktp.files[0]);
+      if (selfie && selfie.files[0]) photos.selfiePhotoBase64 = await fileToScaledBase64(selfie.files[0]);
+      if (lic && lic.files[0]) photos.licensePhotoBase64 = await fileToScaledBase64(lic.files[0]);
       await db.ref("Users/" + uid).update(updates);
+      if (Object.keys(photos).length) await db.ref("PrivateUsers/" + uid).update(photos);
       toast("Dokumen dikirim ulang. Menunggu verifikasi admin.", "success");
       runRoute();
     } catch (err) { toast("Gagal: " + err.message, "error"); }

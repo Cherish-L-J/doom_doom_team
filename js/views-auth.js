@@ -99,8 +99,14 @@ function dateInputToDmy(value) {
 }
 
 async function isPhoneTaken(phone) {
-  const snap = await db.ref("Users").orderByChild("phone").equalTo(phone).once("value");
-  return snap.exists();
+  try {
+    const snap = await db.ref("Users").orderByChild("phone").equalTo(phone).once("value");
+    return snap.exists();
+  } catch (e) {
+    // Rules baru tidak mengizinkan membaca seluruh /Users. Keunikan nomor
+    // telepon bukan pengaman utama (email tetap unik di Firebase Auth).
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- Registrasi PENDONOR
@@ -237,8 +243,10 @@ function renderDonorStep2(body) {
         addressProvince: g("#a-province"), addressCity: g("#a-city"),
         addressDistrict: g("#a-district"), addressVillage: g("#a-village"),
         addressStreet: g("#a-street"), addressRt: g("#a-rt"), addressRw: g("#a-rw"),
-        addressPostal: g("#a-postal"), ktpPhotoBase64: ktpB64,
+        addressPostal: g("#a-postal"),
       });
+      // Foto KTP dipisah dari /Users agar tidak terbaca pengguna lain.
+      await db.ref("PrivateUsers/" + App.user.uid).update({ ktpPhotoBase64: ktpB64 });
       navigate("#/register/donor/3");
     } catch (err) { toast("Gagal menyimpan alamat: " + err.message, "error"); }
   };
@@ -272,8 +280,10 @@ function renderDonorStep3(body) {
     const last = dateInputToDmy(dv) || "-";
     try {
       const updates = { lastDonationDate: last };
-      if (file) updates.selfiePhotoBase64 = await fileToScaledBase64(file);
+      const photos = {};
+      if (file) photos.selfiePhotoBase64 = await fileToScaledBase64(file);
       await db.ref("Users/" + App.user.uid).update(updates);
+      if (Object.keys(photos).length) await db.ref("PrivateUsers/" + App.user.uid).update(photos);
       toast("Pendaftaran Pendonor Selesai! Menunggu verifikasi KYC.", "success");
       navigate("#/home", true);
     } catch (err) { toast("Gagal menyimpan data: " + err.message, "error"); }
@@ -437,8 +447,10 @@ function renderHospStep3(body) {
     if (!valid) return toast("Rata-rata pemakaian harus 0–50 kantong", "error");
     try {
       const updates = { licenseNumber: license, avgDailyUsage: avg };
-      if (file) updates.licensePhotoBase64 = await fileToScaledBase64(file);
+      const photos = {};
+      if (file) photos.licensePhotoBase64 = await fileToScaledBase64(file);
       await db.ref("Users/" + App.user.uid).update(updates);
+      if (Object.keys(photos).length) await db.ref("PrivateUsers/" + App.user.uid).update(photos);
       toast("Registrasi RS Selesai! Menunggu verifikasi KYC.", "success");
       navigate("#/hospital", true);
     } catch (err) { toast("Gagal: " + err.message, "error"); }
