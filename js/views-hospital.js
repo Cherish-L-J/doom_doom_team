@@ -329,6 +329,7 @@ registerRoute("hospital/applicants", (view, params) => {
           ${a.status === "PENDING" ? `<button class="btn btn-sm btn-primary" data-approve="${donorUid}" data-name="${esc(a.donorName)}">Pilih Pendonor</button>` : ""}
           <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(App.user.uid, donorUid)}">💬 Chat</a>
           ${a.status === "ARRIVED" ? `<a class="btn btn-sm btn-primary" href="#/hospital/checkup/${donorUid}?req=${reqId}">🩺 Checkup</a>` : ""}
+          ${a.status === "DONATING" ? `<button class="btn btn-sm btn-primary" data-showqr="${donorUid}">🔳 Tampilkan QR Selesai</button>` : ""}
         </div>
       </div>`;
     }).join("") : `<div class="empty">Belum ada pendonor yang mendaftar. Siaran aktif menunggu respons pendonor.</div>`;
@@ -344,6 +345,14 @@ registerRoute("hospital/applicants", (view, params) => {
       const cur = (await ref.once("value")).val() || 0;
       ref.set(cur + 1);
       toast(`${btn.dataset.name} disetujui! Kode QR telah dikirim ke pendonor.`, "success");
+    });
+
+    // tampilkan QR penyelesaian untuk donor berstatus DONATING
+    listEl.querySelectorAll("[data-showqr]").forEach(btn => btn.onclick = () => {
+      const div = document.createElement("div");
+      div.innerHTML = `<p class="muted center">Minta pendonor scan QR ini setelah selesai mendonor.</p><div id="hqr-ap" class="center"></div>`;
+      renderQR(div.querySelector("#hqr-ap"), HOSPITAL_QR_PREFIX + App.user.uid, 260);
+      modal({ title: "🔳 QR Penyelesaian Donasi", body: div, wide: true, actions: [{ label: "Tutup", primary: true }] });
     });
 
     // scan pendonor
@@ -528,20 +537,24 @@ registerRoute("hospital/scan", (view) => {
   }
 });
 
-// pesan otomatis RS ke chat (plaintext, format sama dengan DonationFlowHelper)
+// pesan otomatis RS ke chat — dienkripsi seperti pesan biasa agar konsisten
+// senderRole "HOSPITAL" tetap ditulis supaya UI tahu ini pesan sistem (tidak ada tombol edit/hapus)
 async function appendHospitalMessage(hospitalUid, hospitalName, donorUid, donorName, requestId, text) {
   const chatId = roomIdFor(hospitalUid, donorUid);
   const now = Date.now();
+  // Enkripsi teks sebelum disimpan ke Firebase
+  let encryptedText = text;
+  try { encryptedText = await ChatCrypto.encrypt(text, chatId); } catch (e) { /* fallback plaintext */ }
   const updates = { hospitalId: hospitalUid, hospitalName: hospitalName || "", donorId: donorUid, donorName: donorName || "" };
   if (requestId) updates.requestId = requestId;
-  updates.lastMessage = text; updates.lastTime = now;
+  updates.lastMessage = encryptedText; updates.lastTime = now;
   await db.ref("chats/" + chatId).update(updates);
   await Promise.all([
     db.ref("userChats/" + hospitalUid + "/" + chatId).set(true),
     db.ref("userChats/" + donorUid + "/" + chatId).set(true),
   ]);
   await db.ref("chats/" + chatId + "/messages").push({
-    senderId: hospitalUid, senderRole: "HOSPITAL", text, timestamp: now, timeStr: fmtTime(now),
+    senderId: hospitalUid, senderRole: "HOSPITAL", text: encryptedText, timestamp: now, timeStr: fmtTime(now),
   });
 }
 
@@ -688,6 +701,23 @@ registerRoute("hospital/checkup", (view, params, query) => {
             ? `🩺 Hasil checkup: LOLOS. Anda dinyatakan layak mendonor. Proses pengambilan darah dimulai.`
             : `🩺 Hasil checkup: BELUM LAYAK. ${reasons.join(" ")} Anda dapat mencoba kembali setelah 24 jam.`);
         toast(eligible ? "Pendonor layak donor — proses donor dimulai." : "Pendonor belum layak. Diberi tangguhan 24 jam.", eligible ? "success" : "error");
+
+        // Jika lolos, tampilkan QR penyelesaian langsung tanpa perlu scan ulang.
+        if (eligible) {
+          const div = document.createElement("div");
+          div.innerHTML = `
+            <div class="banner ok" style="margin-bottom:12px">✅ Pendonor <strong>${esc(donor.name)}</strong> dinyatakan LOLOS. Tampilkan QR ini kepada pendonor setelah selesai mendonor.</div>
+            <p class="muted center">Minta pendonor scan QR ini untuk menutup sesi donasi.</p>
+            <div id="hqr-ck" class="center"></div>`;
+          renderQR(div.querySelector("#hqr-ck"), HOSPITAL_QR_PREFIX + uid, 260);
+          await modal({
+            title: "🔳 QR Penyelesaian Donasi",
+            body: div,
+            wide: true,
+            actions: [{ label: "Tutup & Kembali ke Pelamar", primary: true, value: true }],
+          });
+        }
+
         navigate(reqId ? "#/hospital/applicants/" + reqId : "#/hospital");
       };
 

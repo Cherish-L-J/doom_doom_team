@@ -382,9 +382,19 @@ function renderChatRoom(view, roomIdParam) {
         lastTime: now,
         ["unread/" + partnerUid]: true,
       };
-      if (App.profile.role === "DONOR" || partnerData.role === "HOSPITAL") {
-        roomUpdate.donorId = App.profile.role === "DONOR" ? uid : partnerUid;
-        roomUpdate.hospitalId = App.profile.role === "HOSPITAL" ? uid : partnerUid;
+      // Tulis donorId dan hospitalId ke metadata room sesuai peran masing-masing.
+      // Admin tidak dianggap sebagai RS/pendonor: hanya isi field milik partner.
+      const myRole = App.profile.role;
+      const partnerRole = partnerData.role;
+      if (myRole === "DONOR") {
+        roomUpdate.donorId = uid;
+        if (partnerRole === "HOSPITAL") roomUpdate.hospitalId = partnerUid;
+      } else if (myRole === "HOSPITAL") {
+        roomUpdate.hospitalId = uid;
+        if (partnerRole === "DONOR") roomUpdate.donorId = partnerUid;
+      } else {
+        if (partnerRole === "DONOR") roomUpdate.donorId = partnerUid;
+        else if (partnerRole === "HOSPITAL") roomUpdate.hospitalId = partnerUid;
       }
       await db.ref("chats/" + roomId + "/messages/" + key).set({
         senderId: uid,
@@ -442,7 +452,9 @@ function renderChatRoom(view, roomIdParam) {
     for (const k of keys) {
       const m = msgs[k];
       let text = m.text || "";
-      if (text && m.senderRole !== "HOSPITAL") {
+      if (text) {
+        // Semua pesan (termasuk pesan otomatis RS) sekarang dienkripsi.
+        // Fallback graceful: jika gagal dekripsi (pesan lama plaintext), pakai teks apa adanya.
         text = await ChatCrypto.decrypt(text, roomId);
       }
       if (m.senderId === partnerUid && !m.read) unreadKeys.push(k);

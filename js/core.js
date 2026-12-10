@@ -105,8 +105,8 @@ function matchRoute(parts) {
 
 function runRoute() {
   // Jika auth Firebase belum selesai dicek, tahan — jangan redirect ke login dulu.
-  // _authResolved di-set oleh main.js saat onAuthStateChanged pertama kali dipanggil.
-  if (typeof _authResolved !== "undefined" && !_authResolved) return;
+  // window._authResolved di-set oleh main.js saat onAuthStateChanged pertama kali dipanggil.
+  if (window._authResolved === false) return;
 
   // hentikan kamera scanner dari rute sebelumnya (hindari kamera menyala terus)
   if (App.qrStop) { try { App.qrStop(); } catch (e) {} App.qrStop = null; }

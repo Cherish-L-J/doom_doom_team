@@ -290,6 +290,7 @@ async function applyToRequest(reqId, r) {
       height: me.height || "-",
       weight: me.weight || "-",
       distanceKm: distKm,
+      hospitalId: req.hospitalId || "",
       hospitalName: req.hospitalName,
       requestId: reqId,
       applyTime: Date.now(),
@@ -351,8 +352,8 @@ registerRoute("ticket", (view, params) => {
         <p class="muted center tap-copy" id="uid-line" title="Ketuk untuk salin">UID: ${uid} (ketuk salin)</p>
         <p class="muted center">Dikonfirmasi · ${fmtTime(a.applyTime || Date.now())}</p>
         <div class="action-row wrap">
-          <a class="btn btn-outline" href="#/map?hospital=${(a.requestId && a.hospitalId) || ""}" id="tk-route">🗺️ Rute ke RS</a>
-          <a class="btn btn-outline" id="tk-chat" href="#/chat">💬 Chat RS</a>
+          <a class="btn btn-outline" href="${a.hospitalId ? `#/map?hospital=${a.hospitalId}` : "#/map"}" id="tk-route">🗺️ Rute ke RS</a>
+          <a class="btn btn-outline" id="tk-chat" href="${a.hospitalId ? `#/chat/${roomIdFor(uid, a.hospitalId)}` : "#/chat"}">💬 Chat RS</a>
           <button class="btn btn-danger" id="tk-cancel">Batalkan Kehadiran</button>
         </div>
         <div id="tk-stage"></div>
@@ -365,7 +366,7 @@ registerRoute("ticket", (view, params) => {
     };
 
     // rute & chat
-    let reqHospitalId = "";
+    let reqHospitalId = a.hospitalId || "";
     db.ref("emergency_requests/" + reqId).once("value").then(s => {
       const r = s.val();
       if (r && r.hospitalId) {
@@ -373,7 +374,7 @@ registerRoute("ticket", (view, params) => {
         el.querySelector("#tk-route").href = `#/map?hospital=${r.hospitalId}`;
         el.querySelector("#tk-chat").href = `#/chat/${roomIdFor(uid, r.hospitalId)}`;
       }
-    });
+    }).catch(() => {});
 
     el.querySelector("#tk-cancel").onclick = async () => {
       if (!await confirmDialog("Batalkan Kehadiran?", "Apakah Anda yakin ingin membatalkan kehadiran? RS akan diberi tahu bahwa Anda tidak bisa hadir.", "Ya, Batalkan")) return;

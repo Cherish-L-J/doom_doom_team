@@ -16,6 +16,301 @@ function formatFullAddress(u) {
   ].filter(Boolean).join(", ");
 }
 
+// ---------------------------------------------------------------- STATISTIK ADMIN
+const ADM_PALETTE = ["#d32f2f", "#f05454", "#f0ad45", "#16a34a", "#1976d2", "#7c3aed", "#0d9488", "#64748b"];
+
+function admNum(n) {
+  const v = Number(n);
+  return Number.isFinite(v) ? v.toLocaleString("id-ID") : "0";
+}
+function admPct(part, total) {
+  return total > 0 ? Math.round((part / total) * 100) : 0;
+}
+function admChartEmpty(msg = "Belum ada data") {
+  return `<div class="adm-chart-empty">${esc(msg)}</div>`;
+}
+
+// Donut chart SVG tanpa library eksternal.
+function admDonut(items, { label = "Total", size = 148, thickness = 18 } = {}) {
+  const rows = (items || []).filter(i => i && Number(i.value) > 0);
+  const total = rows.reduce((s, i) => s + Number(i.value), 0);
+  if (!total) return admChartEmpty();
+
+  const radius = (size - thickness) / 2;
+  const circ = 2 * Math.PI * radius;
+  let offset = 0;
+  const arcs = rows.map(i => {
+    const len = (Number(i.value) / total) * circ;
+    const arc = `<circle cx="${size / 2}" cy="${size / 2}" r="${radius}" fill="none"
+      stroke="${i.color}" stroke-width="${thickness}"
+      stroke-dasharray="${len} ${circ - len}" stroke-dashoffset="${-offset}"
+      transform="rotate(-90 ${size / 2} ${size / 2})"></circle>`;
+    offset += len;
+    return arc;
+  }).join("");
+
+  const legend = rows.map(i => `
+    <div class="adm-legend-row">
+      <span class="adm-dot" style="background:${i.color}"></span>
+      <span class="adm-legend-label">${esc(i.label)}</span>
+      <strong>${admNum(i.value)}</strong>
+      <small>${admPct(i.value, total)}%</small>
+    </div>`).join("");
+
+  return `<div class="adm-donut-wrap">
+    <svg class="adm-donut" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)}">
+      ${arcs}
+      <text x="${size / 2}" y="${size / 2 - 2}" text-anchor="middle" class="adm-donut-total">${admNum(total)}</text>
+      <text x="${size / 2}" y="${size / 2 + 16}" text-anchor="middle" class="adm-donut-label">${esc(label)}</text>
+    </svg>
+    <div class="adm-legend">${legend}</div>
+  </div>`;
+}
+
+// Grafik batang vertikal (mis. donasi per bulan).
+function admColumns(items) {
+  const rows = items || [];
+  const max = Math.max(1, ...rows.map(i => Number(i.value) || 0));
+  if (!rows.some(i => Number(i.value) > 0)) return admChartEmpty();
+  return `<div class="adm-columns">${rows.map(i => {
+    const value = Number(i.value) || 0;
+    const h = value > 0 ? Math.max(5, Math.round((value / max) * 100)) : 0;
+    return `<div class="adm-col" title="${esc(i.label)}: ${admNum(value)}">
+      <span class="adm-col-val">${admNum(value)}</span>
+      <div class="adm-col-track"><span class="adm-col-bar" style="height:${h}%;background:${i.color || "var(--primary)"}"></span></div>
+      <span class="adm-col-label">${esc(i.label)}</span>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+// Grafik batang horizontal (funnel, urgensi, kota).
+function admHBars(items) {
+  const rows = (items || []).filter(i => i);
+  const max = Math.max(1, ...rows.map(i => Number(i.value) || 0));
+  if (!rows.some(i => Number(i.value) > 0)) return admChartEmpty();
+  return `<div class="adm-hbars">${rows.map(i => {
+    const value = Number(i.value) || 0;
+    const w = value > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
+    return `<div class="adm-hbar">
+      <div class="adm-hbar-top"><span>${esc(i.label)}</span><strong>${admNum(value)}${i.suffix || ""}</strong></div>
+      <div class="adm-hbar-track"><span class="adm-hbar-fill" style="width:${w}%;background:${i.color || "var(--primary)"}"></span></div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+// Kumpulkan metrik dari snapshot admin. Semua angka aman terhadap data kosong.
+function admComputeStats(root, users) {
+  const all = Object.entries(users || {}).map(([id, u]) => ({ id, ...(u || {}) }));
+  const nonAdmin = all.filter(u => u.role !== "ADMIN");
+  const donors = all.filter(u => u.role === "DONOR");
+  const hospitals = all.filter(u => u.role === "HOSPITAL");
+
+  const kyc = { VERIFIED: 0, PENDING: 0, REJECTED: 0 };
+  nonAdmin.forEach(u => {
+    const st = String(u.isVerified || "").toLowerCase();
+    if (st === "true") kyc.VERIFIED++;
+    else if (st === "rejected") kyc.REJECTED++;
+    else kyc.PENDING++;
+  });
+
+  const requests = Object.entries(root.emergency_requests || {}).map(([id, r]) => ({ id, ...(r || {}) }));
+  const activeReqs = requests
+    .filter(r => r.status === "ACTIVE")
+    .sort((a, b) => (a.urgencyLevel || 3) - (b.urgencyLevel || 3) || (b.timestamp || 0) - (a.timestamp || 0));
+  const fulfilledReqs = requests.filter(r => r.status === "FULFILLED").length;
+  const nb = Object.entries(root.normal_broadcasts || {})
+    .map(([id, b]) => ({ id, ...(b || {}) }))
+    .filter(b => b.status === "ACTIVE");
+
+  const apps = [];
+  Object.entries(root.applicants || {}).forEach(([reqId, byDonor]) => {
+    Object.entries(byDonor || {}).forEach(([uid, a]) => {
+      if (a) apps.push({ reqId, uid, ...a });
+    });
+  });
+  const appStatus = { PENDING: 0, APPROVED: 0, ARRIVED: 0, DONATING: 0, COMPLETED: 0, REJECTED: 0, CANCELLED: 0, NOT_ELIGIBLE: 0 };
+  apps.forEach(a => {
+    const st = String(a.status || "PENDING").toUpperCase();
+    appStatus[st] = (appStatus[st] || 0) + 1;
+  });
+
+  const history = [];
+  Object.entries(root.donorHistory || {}).forEach(([uid, entries]) => {
+    Object.entries(entries || {}).forEach(([key, h]) => {
+      if (!h) return;
+      const st = String(h.status || "").toUpperCase();
+      if (["GAGAL", "DIBATALKAN", "DITOLAK", "CANCELLED"].includes(st)) return;
+      history.push({ uid, key, ...h });
+    });
+  });
+  const donorSet = new Set(history.map(h => h.uid));
+  const timestamps = history.map(h => Number(h.timestamp)).filter(Boolean);
+  const latestDonationTs = timestamps.length ? Math.max(...timestamps) : 0;
+
+  const bloodCounts = {};
+  BLOOD_TYPES.forEach(t => { bloodCounts[t] = 0; });
+  donors.forEach(d => { if (bloodCounts[d.bloodType] != null) bloodCounts[d.bloodType]++; });
+
+  const requestedBlood = {};
+  activeReqs.forEach(r => {
+    const t = String(r.bloodType || "").trim();
+    if (t) requestedBlood[t] = (requestedBlood[t] || 0) + 1;
+  });
+
+  const cities = {};
+  donors.forEach(d => {
+    const city = String(d.addressCity || "").trim();
+    if (city && !/belum diatur/i.test(city)) cities[city] = (cities[city] || 0) + 1;
+  });
+  const topCities = Object.entries(cities)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5)
+    .map(([label, value]) => ({ label, value }));
+
+  const urgency = { HIGH: 0, MID: 0, LOW: 0 };
+  activeReqs.forEach(r => {
+    const u = ["HIGH", "MID", "LOW"].includes(r.urgency) ? r.urgency : "LOW";
+    urgency[u]++;
+  });
+
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const monthly = [];
+  const now = new Date();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    monthly.push({ label: monthNames[d.getMonth()], key: `${d.getFullYear()}-${d.getMonth()}`, value: 0 });
+  }
+  const monthMap = {};
+  monthly.forEach(m => { monthMap[m.key] = m; });
+  history.forEach(h => {
+    const t = Number(h.timestamp);
+    if (!t) return;
+    const d = new Date(t);
+    const m = monthMap[`${d.getFullYear()}-${d.getMonth()}`];
+    if (m) m.value++;
+  });
+
+  let lowTypes = 0, hospitalsLow = 0;
+  hospitals.forEach(h => {
+    const low = BLOOD_TYPES.filter(t => {
+      const val = Number((h.stock || {})[t] || 0);
+      const min = Number((h.stock_min || {})[t] || 0);
+      return min > 0 && val < min;
+    });
+    if (low.length) { lowTypes += low.length; hospitalsLow++; }
+  });
+
+  const available = Object.entries(root.available_donors || {}).filter(([, d]) => d);
+  const availableActive = available.filter(([, d]) => d.updatedAt && Date.now() - Number(d.updatedAt) < 30 * 60 * 1000).length;
+  const notifications = Object.values(root.broadcast_notifications || {}).filter(Boolean);
+  const notif24h = notifications.filter(n => n.timestamp && Date.now() - Number(n.timestamp) < 24 * 60 * 60 * 1000).length;
+  const rooms = Object.values(root.chats || {});
+  const chatMessages = rooms.reduce((sum, c) => sum + Object.keys((c && c.messages) || {}).length, 0);
+
+  return {
+    all, nonAdmin, donors, hospitals, kyc, requests, activeReqs, fulfilledReqs, nb,
+    apps, appStatus, history, donorSet, latestDonationTs, bloodCounts, requestedBlood,
+    topCities, urgency, monthly, lowTypes, hospitalsLow, available, availableActive,
+    notif24h, rooms, chatMessages,
+  };
+}
+
+function admRenderInsights(page, s) {
+  const set = (sel, html) => { const el = page.querySelector(sel); if (el) el.innerHTML = html; };
+  const donorVerified = s.donors.filter(d => String(d.isVerified).toLowerCase() === "true").length;
+  const hospVerified = s.hospitals.filter(d => String(d.isVerified).toLowerCase() === "true").length;
+  const completion = admPct(s.appStatus.COMPLETED, s.apps.length);
+  const verifiedPct = admPct(s.kyc.VERIFIED, s.nonAdmin.length);
+  const avgDonation = s.donors.length ? s.history.length / s.donors.length : 0;
+
+  const kpis = [
+    { icon: "🩸", label: "Pendonor terdaftar", value: s.donors.length, sub: `${donorVerified} terverifikasi` },
+    { icon: "🏥", label: "Rumah sakit", value: s.hospitals.length, sub: `${hospVerified} terverifikasi` },
+    { icon: "✅", label: "Donasi tercatat", value: s.history.length, sub: `${s.donorSet.size} pendonor unik` },
+    { icon: "📝", label: "Pelamar donor", value: s.apps.length, sub: `${completion}% selesai` },
+    { icon: "🚨", label: "Darurat aktif", value: s.activeReqs.length, sub: `${s.urgency.HIGH} prioritas tinggi` },
+    { icon: "🪪", label: "KYC menunggu", value: s.kyc.PENDING, sub: `${verifiedPct}% akun terverifikasi` },
+    { icon: "📡", label: "Donor siaga", value: s.available.length, sub: `${s.availableActive} aktif <30 mnt` },
+    { icon: "💬", label: "Ruang chat", value: s.rooms.length, sub: `${admNum(s.chatMessages)} pesan tersimpan` },
+  ];
+  set("#adm-kpis", kpis.map(k => `
+    <div class="adm-kpi">
+      <span class="adm-kpi-icon">${k.icon}</span>
+      <div class="adm-kpi-body">
+        <small>${esc(k.label)}</small>
+        <strong>${admNum(k.value)}</strong>
+        <span class="adm-kpi-sub">${esc(k.sub)}</span>
+      </div>
+    </div>`).join(""));
+
+  const bloodItems = BLOOD_TYPES.map((t, i) => ({ label: t, value: s.bloodCounts[t], color: ADM_PALETTE[i % ADM_PALETTE.length] }));
+  set("#adm-chart-blood", admDonut(bloodItems, { label: "Pendonor" }));
+
+  set("#adm-chart-kyc", admDonut([
+    { label: "Terverifikasi", value: s.kyc.VERIFIED, color: "#16a34a" },
+    { label: "Menunggu", value: s.kyc.PENDING, color: "#f0ad45" },
+    { label: "Ditolak", value: s.kyc.REJECTED, color: "#dc2626" },
+  ], { label: "Akun" }));
+
+  set("#adm-chart-donations", admColumns(s.monthly.map((m, i) => ({
+    label: m.label, value: m.value, color: ADM_PALETTE[i % ADM_PALETTE.length],
+  }))));
+
+  const appItems = [
+    { label: "Menunggu", value: s.appStatus.PENDING, color: "#f0ad45" },
+    { label: "Disetujui", value: s.appStatus.APPROVED, color: "#1976d2" },
+    { label: "Tiba di RS", value: s.appStatus.ARRIVED, color: "#0d9488" },
+    { label: "Sedang donor", value: s.appStatus.DONATING, color: "#d32f2f" },
+    { label: "Selesai", value: s.appStatus.COMPLETED, color: "#16a34a" },
+    { label: "Ditolak / batal", value: s.appStatus.REJECTED + s.appStatus.CANCELLED, color: "#64748b" },
+    { label: "Tidak layak", value: s.appStatus.NOT_ELIGIBLE, color: "#dc2626" },
+  ];
+  set("#adm-chart-applicants", admHBars(appItems));
+
+  set("#adm-chart-urgency", admHBars([
+    { label: "Prioritas tinggi", value: s.urgency.HIGH, color: "#dc2626" },
+    { label: "Prioritas sedang", value: s.urgency.MID, color: "#f0ad45" },
+    { label: "Prioritas biasa", value: s.urgency.LOW, color: "#16a34a" },
+  ]));
+
+  set("#adm-chart-cities", admHBars(s.topCities.map((c, i) => ({
+    label: c.label, value: c.value, color: ADM_PALETTE[(i + 4) % ADM_PALETTE.length], suffix: " pendonor",
+  }))));
+
+  const ops = [
+    { icon: "🩸", title: "Stok di bawah batas", value: `${s.lowTypes} jenis · ${s.hospitalsLow} RS` },
+    { icon: "📡", title: "Donor siaga", value: `${s.available.length} terdaftar · ${s.availableActive} aktif` },
+    { icon: "💬", title: "Percakapan", value: `${s.rooms.length} room · ${admNum(s.chatMessages)} pesan` },
+    { icon: "🔔", title: "Notifikasi darurat 24 jam", value: `${s.notif24h} notifikasi` },
+    { icon: "✅", title: "Permintaan tercukupi", value: `${s.fulfilledReqs} dari ${s.requests.length}` },
+    { icon: "📊", title: "Rata-rata donasi/pendonor", value: `${avgDonation.toFixed(1)} donasi` },
+  ];
+  set("#adm-ops", ops.map(o => `
+    <div class="adm-ops-row">
+      <span class="adm-ops-icon">${o.icon}</span>
+      <div><small>${esc(o.title)}</small><strong>${esc(o.value)}</strong></div>
+    </div>`).join(""));
+
+  const topBlood = Object.entries(s.bloodCounts).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0];
+  const topRequested = Object.entries(s.requestedBlood).sort((a, b) => b[1] - a[1])[0];
+  const insightRows = [
+    { icon: "🩸", label: "Golongan darah pendonor terbanyak", value: topBlood ? `${topBlood[0]} · ${topBlood[1]} orang` : "Belum ada data" },
+    { icon: "🚨", label: "Golongan paling dibutuhkan", value: topRequested ? `${topRequested[0]} · ${topRequested[1]} siaran aktif` : "Tidak ada permintaan aktif" },
+    { icon: "✅", label: "Penyelesaian pelamar", value: s.apps.length ? `${completion}% (${s.appStatus.COMPLETED}/${s.apps.length})` : "Belum ada pelamar" },
+    { icon: "🪪", label: "Akun terverifikasi", value: s.nonAdmin.length ? `${verifiedPct}% (${s.kyc.VERIFIED}/${s.nonAdmin.length})` : "Belum ada akun" },
+    { icon: "📍", label: "Kota pendonor terbanyak", value: s.topCities[0] ? `${s.topCities[0].label} · ${s.topCities[0].value} pendonor` : "Belum ada data kota" },
+    { icon: "🕒", label: "Donasi terakhir", value: s.latestDonationTs ? fmtAgo(s.latestDonationTs) : "Belum ada donasi" },
+  ];
+  set("#adm-insight-list", insightRows.map(r => `
+    <li class="adm-insight-row">
+      <span class="adm-insight-icon">${r.icon}</span>
+      <div><small>${esc(r.label)}</small><strong>${esc(r.value)}</strong></div>
+    </li>`).join(""));
+
+  const updated = page.querySelector("#adm-updated");
+  if (updated) updated.textContent = `Diperbarui ${fmtTime(Date.now())}`;
+}
+
 // ---------------------------------------------------------------- BERANDA ADMIN
 registerRoute("admin", (view) => {
   const page = renderShell(view);
@@ -50,6 +345,71 @@ registerRoute("admin", (view) => {
       <a class="btn btn-primary btn-sm" href="#/admin/kyc?filter=PENDING">Tinjau KYC</a>
     </section>
 
+    <section class="adm-insights">
+      <div class="section-head">
+        <div>
+          <h3>📊 Statistik &amp; Insight</h3>
+          <small class="muted">Ringkasan operasional platform secara real-time</small>
+        </div>
+        <small class="muted" id="adm-updated"></small>
+      </div>
+
+      <div class="adm-kpi-grid" id="adm-kpis">
+        <div class="empty">Memuat statistik…</div>
+      </div>
+
+      <div class="adm-chart-grid">
+        <div class="card adm-chart-card">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Komposisi Golongan Darah</strong><small>Pendonor terdaftar</small></div></div>
+            <div id="adm-chart-blood"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Status Verifikasi KYC</strong><small>Seluruh akun non-admin</small></div></div>
+            <div id="adm-chart-kyc"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card adm-span-2">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Tren Donasi 6 Bulan</strong><small>Berdasarkan riwayat donasi berhasil</small></div></div>
+            <div id="adm-chart-donations"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Funnel Pelamar Donor</strong><small>Status seluruh pendaftaran</small></div></div>
+            <div id="adm-chart-applicants"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Urgensi Darurat Aktif</strong><small>Distribusi prioritas siaran</small></div></div>
+            <div id="adm-chart-urgency"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card adm-span-2">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Kota Pendonor Teratas</strong><small>5 kota dengan pendonor terbanyak</small></div></div>
+            <div id="adm-chart-cities"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>Ringkasan Operasional</strong><small>Kesiapan layanan saat ini</small></div></div>
+            <div class="adm-ops" id="adm-ops"></div>
+          </div>
+        </div>
+        <div class="card adm-chart-card">
+          <div class="card-inner">
+            <div class="adm-chart-head"><div><strong>💡 Insight Cepat</strong><small>Parameter penting untuk pengambilan keputusan</small></div></div>
+            <ul class="adm-insight-list" id="adm-insight-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section>
       <div class="section-head">
         <h3>🚨 Permintaan Darurat Aktif</h3>
@@ -81,6 +441,10 @@ registerRoute("admin", (view) => {
     { key: ["emergency_requests"], path: "emergency_requests" },
     { key: ["normal_broadcasts"], path: "normal_broadcasts" },
     { key: ["chats"], path: "chats" },
+    { key: ["applicants"], path: "applicants" },
+    { key: ["donorHistory"], path: "donorHistory" },
+    { key: ["available_donors"], path: "available_donors" },
+    { key: ["broadcast_notifications"], path: "broadcast_notifications" },
   ], (root) => {
     const users = root.Users || {};
     const priv = root.PrivateUsers || {};
@@ -88,6 +452,9 @@ registerRoute("admin", (view) => {
     Object.entries(users).forEach(([id, u]) => migrateKycPhotos(id, u));
     // Gabungkan foto KYC dari /PrivateUsers untuk keperluan verifikasi admin.
     Object.keys(priv).forEach(id => { users[id] = { ...(users[id] || {}), ...priv[id] }; });
+
+    // Statistik & chart diperbarui setiap snapshot tiba.
+    admRenderInsights(page, admComputeStats(root, users));
 
     let pendingKyc = 0, donorCount = 0, hospCount = 0;
     Object.values(users).forEach(u => {
