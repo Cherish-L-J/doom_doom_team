@@ -509,17 +509,17 @@ const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semara
 // Kode negara yang umum dipakai. Nilai disimpan apa adanya (mis. "+62") agar
 // normalisasi nomor telepon kantor yang sudah ada tetap kompatibel.
 const COUNTRY_CODES = [
-  ["+62", "🇮🇩 Indonesia (+62)"], ["+60", "🇲🇾 Malaysia (+60)"], ["+65", "🇸🇬 Singapura (+65)"],
-  ["+1", "🇺🇸/🇨🇦 Amerika/Kanada (+1)"], ["+81", "🇯🇵 Jepang (+81)"], ["+82", "🇰🇷 Korea Selatan (+82)"],
-  ["+86", "🇨🇳 Tiongkok (+86)"], ["+44", "🇬🇧 Inggris (+44)"], ["+61", "🇦🇺 Australia (+61)"],
-  ["+63", "🇵🇭 Filipina (+63)"], ["+66", "🇹🇭 Thailand (+66)"], ["+84", "🇻🇳 Vietnam (+84)"],
-  ["+91", "🇮🇳 India (+91)"], ["+92", "🇵🇰 Pakistan (+92)"], ["+880", "🇧🇩 Bangladesh (+880)"],
-  ["+94", "🇱🇰 Sri Lanka (+94)"], ["+971", "🇦🇪 UEA (+971)"], ["+966", "🇸🇦 Arab Saudi (+966)"],
-  ["+90", "🇹🇷 Turki (+90)"], ["+20", "🇪🇬 Mesir (+20)"], ["+27", "🇿🇦 Afrika Selatan (+27)"],
-  ["+31", "🇳🇱 Belanda (+31)"], ["+33", "🇫🇷 Prancis (+33)"], ["+34", "🇪🇸 Spanyol (+34)"],
-  ["+39", "🇮🇹 Italia (+39)"], ["+49", "🇩🇪 Jerman (+49)"], ["+7", "🇷🇺 Rusia (+7)"],
-  ["+55", "🇧🇷 Brasil (+55)"], ["+64", "🇳🇿 Selandia Baru (+64)"], ["+852", "🇭🇰 Hong Kong (+852)"],
-  ["+353", "🇮🇪 Irlandia (+353)"],
+  ["+62", "Indonesia (+62)"], ["+60", "Malaysia (+60)"], ["+65", "Singapura (+65)"],
+  ["+1", "Amerika/Kanada (+1)"], ["+81", "Jepang (+81)"], ["+82", "Korea Selatan (+82)"],
+  ["+86", "Tiongkok (+86)"], ["+44", "Inggris (+44)"], ["+61", "Australia (+61)"],
+  ["+63", "Filipina (+63)"], ["+66", "Thailand (+66)"], ["+84", "Vietnam (+84)"],
+  ["+91", "India (+91)"], ["+92", "Pakistan (+92)"], ["+880", "Bangladesh (+880)"],
+  ["+94", "Sri Lanka (+94)"], ["+971", "UEA (+971)"], ["+966", "Arab Saudi (+966)"],
+  ["+90", "Turki (+90)"], ["+20", "Mesir (+20)"], ["+27", "Afrika Selatan (+27)"],
+  ["+31", "Belanda (+31)"], ["+33", "Prancis (+33)"], ["+34", "Spanyol (+34)"],
+  ["+39", "Italia (+39)"], ["+49", "Jerman (+49)"], ["+7", "Rusia (+7)"],
+  ["+55", "Brasil (+55)"], ["+64", "Selandia Baru (+64)"], ["+852", "Hong Kong (+852)"],
+  ["+353", "Irlandia (+353)"],
 ];
 function countryCodeOptionsHTML(selected) {
   const cur = selected || "+62";

@@ -225,22 +225,22 @@ function renderShell(view, opts) {
   const name = App.profile ? (App.profile.name || "") : "";
   const navItems = {
     DONOR: [
-      { route: "#/home", icon: "🏠", label: "Beranda" },
-      { route: "#/map", icon: "🗺️", label: "Peta" },
-      { route: "#/chat", icon: "💬", label: "Chat" },
-      { route: "#/profile", icon: "👤", label: "Profil" },
+      { route: "#/home", icon: "home", label: "Beranda" },
+      { route: "#/map", icon: "map", label: "Peta" },
+      { route: "#/chat", icon: "chat", label: "Chat" },
+      { route: "#/profile", icon: "user", label: "Profil" },
     ],
     HOSPITAL: [
-      { route: "#/hospital", icon: "🏠", label: "Beranda" },
-      { route: "#/map", icon: "🗺️", label: "Peta" },
-      { route: "#/chat", icon: "💬", label: "Chat" },
-      { route: "#/profile", icon: "👤", label: "Profil" },
+      { route: "#/hospital", icon: "home", label: "Beranda" },
+      { route: "#/map", icon: "map", label: "Peta" },
+      { route: "#/chat", icon: "chat", label: "Chat" },
+      { route: "#/profile", icon: "user", label: "Profil" },
     ],
     ADMIN: [
-      { route: "#/admin", icon: "🏠", label: "Beranda" },
-      { route: "#/admin/map", icon: "🗺️", label: "Peta" },
-      { route: "#/chat", icon: "💬", label: "Chat" },
-      { route: "#/profile", icon: "👤", label: "Profil" },
+      { route: "#/admin", icon: "home", label: "Beranda" },
+      { route: "#/admin/map", icon: "map", label: "Peta" },
+      { route: "#/chat", icon: "chat", label: "Chat" },
+      { route: "#/profile", icon: "user", label: "Profil" },
     ],
   };
   const items = navItems[role] || navItems.DONOR;
@@ -248,7 +248,7 @@ function renderShell(view, opts) {
   view.innerHTML = `
     <header class="topbar">
       <div class="topbar-inner">
-        <a class="brand" href="${defaultRouteForRole(role)}"><span class="brand-drop">🩸</span> Donor Darah <small>&amp; Obat Langka</small></a>
+        <a class="brand" href="${defaultRouteForRole(role)}"><span class="brand-drop">${iconSVG("blood")}</span> Donor Darah <small>&amp; Obat Langka</small></a>
         <div class="topbar-right">
           <span class="chip">${roleLabel(role)}</span>
           <a href="#/profile" class="avatar" title="${esc(name)}">${esc(initials(name))}</a>
@@ -260,7 +260,7 @@ function renderShell(view, opts) {
       ${items.map(i => {
         const active = "#" + location.hash.split("?")[0].slice(1);
         const isActive = active === i.route || active.startsWith(i.route + "/");
-        return `<a href="${i.route}" class="bottomnav-item ${isActive ? "active" : ""}"><span>${i.icon}</span><small>${i.label}</small></a>`;
+        return `<a href="${i.route}" class="bottomnav-item ${isActive ? "active" : ""}"><span>${iconSVG(i.icon)}</span><small>${i.label}</small></a>`;
       }).join("")}
     </nav>
   `;
@@ -402,7 +402,7 @@ function promptGuestLogin(featureLabel = "fitur ini") {
     title: "Masuk Diperlukan",
     body: `<p class="muted">Mode tamu hanya dapat melihat informasi siaran secara read-only.
       Untuk mengakses ${esc(featureLabel)}, silakan masuk atau daftar terlebih dahulu.</p>
-      <div class="banner info small">🔒 Data dan peran terproteksi tidak ditampilkan di mode tamu.</div>`,
+      <div class="banner info small">${iconSVG("lock")} Data dan peran terproteksi tidak ditampilkan di mode tamu.</div>`,
     actions: [
       { label: "Nanti", value: null },
       { label: "Daftar", onClick: (close) => { close(); navigate("#/register"); } },
@@ -426,9 +426,9 @@ function promptDialog(title, message, placeholder = "", initialValue = "") {
 // ---------------------------------------------------------------- Badge util
 function urgencyBadge(urg) {
   const map = {
-    HIGH: ["🔴 Sangat Urgent", "badge-urgent"],
-    MID: ["🟡 Urgent Biasa", "badge-mid"],
-    LOW: ["🟢 Kebutuhan Biasa", "badge-low"],
+    HIGH: [`${iconSVG("alert")} Sangat Urgent`, "badge-urgent"],
+    MID: [`${iconSVG("alert")} Urgent Biasa`, "badge-mid"],
+    LOW: [`${iconSVG("checkCircle")} Kebutuhan Biasa`, "badge-low"],
   };
   const [label, cls] = map[urg] || map.LOW;
   return `<span class="badge ${cls}">${label}</span>`;

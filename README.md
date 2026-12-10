@@ -27,11 +27,13 @@ web/
   landing.html    # landing page lama (showcase project)
   css/style.css   # seluruh styling
   css/landing.css # styling khusus landing.html
+  css/icons.css   # ukuran & perataan ikon SVG
   js/landing.js   # interaksi landing (menu mobile, navbar scroll)
   js/
     config.js         # kredensial Firebase (dari google-services.json)
     chat-crypto.js    # AES-128-CBC — kompatibel dengan ChatCrypto.java
     helpers.js        # kompatibilitas darah, kelayakan donor, QR, OSRM, util
+    icons.js          # pemetaan emoji → ikon SVG di seluruh UI
     core.js           # router, state, shell, toast, modal
     main.js           # bootstrap auth
     views-auth.js     # login + registrasi donor/RS (3 tahap)
