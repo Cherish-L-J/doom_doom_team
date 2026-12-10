@@ -196,6 +196,451 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
   return true;
 }
 
+// ---------------------------------------------------------------- AKUN / PROFIL RUMAH SAKIT
+function hospitalOpenInfo(profile) {
+  const p = profile || {};
+  const open = timeToMinutes(p.openTime);
+  const close = timeToMinutes(p.closeTime);
+  if (open == null || close == null) {
+    return { known: false, open: false, label: "Jam operasional belum diatur" };
+  }
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes();
+  // Dukung jam operasional melewati tengah malam (close < open) untuk data lama.
+  const isOpen = open === close
+    ? true
+    : close > open
+      ? (mins >= open && mins < close)
+      : (mins >= open || mins < close);
+  return {
+    known: true,
+    open: isOpen,
+    label: isOpen
+      ? `Buka sekarang · tutup ${p.closeTime}`
+      : `Tutup sekarang · buka ${p.openTime}`,
+  };
+}
+
+function hospitalKycChip(profile) {
+  const state = kycStateOf(profile);
+  if (state === "VERIFIED") return '<span class="chip chip-ok">✓ Terverifikasi KYC</span>';
+  if (state === "REJECTED") return '<span class="chip chip-danger">✕ KYC Ditolak</span>';
+  return '<span class="chip chip-warn">⏳ Menunggu KYC</span>';
+}
+
+function hospitalProfileKycBanner(profile) {
+  const state = kycStateOf(profile);
+  if (state === "VERIFIED") return "";
+  if (state === "REJECTED") {
+    return `<div class="banner danger">
+      <strong>Verifikasi KYC ditolak.</strong>
+      <div>Siaran darurat dan radar pendonor terkunci sampai dokumen diperbaiki.
+      ${profile && profile.rejectionReason ? `<br><small>Catatan admin: ${esc(profile.rejectionReason)}</small>` : ""}</div>
+      <div class="action-row"><a class="btn btn-sm btn-primary" href="#/verify">Perbaiki &amp; Ajukan Ulang</a></div>
+    </div>`;
+  }
+  return `<div class="banner warn">
+    <strong>Akun masih menunggu verifikasi KYC.</strong>
+    <div>Stok tetap bisa diatur, tetapi siaran darurat dan radar pendonor baru aktif setelah admin menyetujui dokumen.</div>
+    <div class="action-row"><a class="btn btn-sm btn-primary" href="#/verify">Lihat Status Verifikasi</a></div>
+  </div>`;
+}
+
+function hospitalProfileStatsHTML(profile, activeCount) {
+  const state = readStockFromProfile(profile);
+  let total = 0, need = 0, critical = 0;
+  BLOOD_TYPES.forEach(b => {
+    const val = Math.max(0, parseInt(state.stock[b], 10) || 0);
+    const min = Number(state.min[b]) || 0;
+    if (val < min) critical++;
+    if (state.need[b] || val < min) need++;
+    total += val;
+  });
+  const cards = [
+    { label: "Total stok", value: total, unit: "kantong", cls: "" },
+    { label: "Butuh donor", value: need, unit: "golongan", cls: need ? "warn" : "" },
+    { label: "Stok kritis", value: critical, unit: "golongan", cls: critical ? "danger" : "" },
+    { label: "Siaran aktif", value: activeCount, unit: "siaran", cls: "", id: "hp-stat-active" },
+  ];
+  return cards.map(c => `
+    <div class="hp-stat ${c.cls}">
+      <small>${c.label}</small>
+      <strong${c.id ? ` id="${c.id}"` : ""}>${c.value == null ? "—" : esc(c.value)}</strong>
+      <small class="muted">${c.unit}</small>
+    </div>`).join("");
+}
+
+function hospitalProfileStockHTML(profile) {
+  const state = readStockFromProfile(profile);
+  return BLOOD_TYPES.map(b => {
+    const val = Math.max(0, parseInt(state.stock[b], 10) || 0);
+    const min = Number(state.min[b]) || 0;
+    const max = Number(state.max[b]) || 1;
+    let cls = "ok", tag = "Aman";
+    if (val < min) { cls = "low"; tag = "Butuh donor"; }
+    else if (val > max) { cls = "high"; tag = "Penuh"; }
+    else if (state.need[b]) { cls = "need"; tag = "Butuh donor"; }
+    return `<div class="hp-stock ${cls}">
+      <div class="hp-stock-top">
+        <span class="blood-pill sm ${b.replace("+", "pos").replace("-", "neg")}">${b}</span>
+        <span class="hp-stock-tag">${tag}</span>
+      </div>
+      <strong>${val}</strong>
+      <small class="muted">kantong · target ${min}–${max}</small>
+    </div>`;
+  }).join("");
+}
+
+function hospitalProfileAvgHTML(profile) {
+  const p = profile || {};
+  return BLOOD_TYPES.map(b => {
+    const raw = p.avgDailyUsage && p.avgDailyUsage[b];
+    const has = raw != null && String(raw).trim() !== "";
+    const avg = has && Number.isFinite(Number(raw)) ? Number(raw) : 0;
+    const lim = stockLimitsFor(p, b, p.stock_min && p.stock_min[b], p.stock_max && p.stock_max[b]);
+    return `<div class="hp-avg">
+      <span class="blood-pill sm ${b.replace("+", "pos").replace("-", "neg")}">${b}</span>
+      <strong>${avg}</strong>
+      <small class="muted">kantong/hari</small>
+      <small class="hp-avg-limit">min ${lim.min} · maks ${lim.max}</small>
+    </div>`;
+  }).join("");
+}
+
+function renderHospitalProfile(page, initialProfile) {
+  const uid = App.user.uid;
+  const state = { editing: false, activeCount: null };
+
+  function paint() {
+    const p = App.profile || initialProfile || {};
+    const openInfo = hospitalOpenInfo(p);
+    const address = fullProfileAddress(p);
+    const verified = kycStateOf(p) === "VERIFIED";
+
+    page.innerHTML = `
+      ${datalistHTML()}
+      <div class="card hosp-account-card"><div class="card-inner">
+        <div class="hosp-account-head">
+          <div class="avatar big hosp-avatar">🏥</div>
+          <div class="hosp-account-id">
+            <h2>${esc(p.name || "Rumah Sakit")}</h2>
+            <p class="muted">${esc(p.email || "Email belum diatur")}</p>
+            <div class="chip-row">
+              ${hospitalKycChip(p)}
+              <span class="chip ${openInfo.known ? (openInfo.open ? "chip-ok" : "chip-warn") : ""}">🕒 ${esc(openInfo.label)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="hp-stats" id="hp-stats">${hospitalProfileStatsHTML(p, state.activeCount)}</div>
+        <div id="hp-kyc-banner">${hospitalProfileKycBanner(p)}</div>
+      </div></div>
+
+      <div class="action-row wrap hp-quick-actions">
+        <button class="btn btn-primary" id="hp-edit">✏️ Edit Profil</button>
+        <a class="btn btn-outline" href="#/hospital">📦 Dashboard Stok</a>
+        <a class="btn btn-outline" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>
+        <a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>
+        <a class="btn btn-outline" href="#/chat">💬 Chat</a>
+        <a class="btn btn-outline" href="#/map?hospital=${encodeURIComponent(uid)}">🗺️ Peta Pendonor</a>
+      </div>
+
+      <section>
+        <div class="section-head"><h3>🏥 Identitas &amp; Kontak</h3><small class="muted">Data resmi rumah sakit</small></div>
+        <div class="card"><div class="card-inner">
+          <div class="profile-grid">
+            <div class="pfield"><small>Nama Rumah Sakit</small><strong>${esc(p.name || "-")}</strong></div>
+            <div class="pfield"><small>Email</small><strong>${esc(p.email || "-")}</strong></div>
+            <div class="pfield"><small>Telepon Kantor</small><strong>${esc(p.phone || "-")}</strong></div>
+            <div class="pfield"><small>No. Izin / Akreditasi</small><strong>${esc(p.licenseNumber || "-")}</strong></div>
+            <div class="pfield"><small>Jam Operasional</small><strong>${esc(p.openTime || "-")} – ${esc(p.closeTime || "-")}</strong></div>
+            <div class="pfield"><small>Status KYC</small><strong>${verified ? "Terverifikasi" : kycStateOf(p) === "REJECTED" ? "Ditolak" : "Menunggu verifikasi"}</strong></div>
+          </div>
+        </div></div>
+      </section>
+
+      <section>
+        <div class="section-head"><h3>📍 Alamat &amp; Lokasi</h3><small class="muted">${p.lat && p.lng ? "Koordinat tersimpan" : "Lokasi mengikuti GPS saat dashboard dibuka"}</small></div>
+        <div class="card"><div class="card-inner">
+          ${address
+            ? `<p class="hp-address">${esc(address)}</p>`
+            : `<div class="empty">Alamat belum lengkap. Lengkapi lewat Edit Profil agar pendonor mudah menemukan lokasi.</div>`}
+          <div class="action-row wrap">
+            <a class="btn btn-sm btn-outline" href="#/map?hospital=${encodeURIComponent(uid)}">🗺️ Buka Peta Pendonor</a>
+          </div>
+        </div></div>
+      </section>
+
+      <section>
+        <div class="section-head"><h3>🩸 Ringkasan Stok Darah</h3><a class="btn btn-sm btn-outline" href="#/hospital">Kelola Stok</a></div>
+        <div class="card"><div class="card-inner">
+          <div class="hp-stock-grid">${hospitalProfileStockHTML(p)}</div>
+        </div></div>
+      </section>
+
+      <section>
+        <div class="section-head"><h3>📊 Rata-rata Pemakaian Harian</h3><small class="muted">Dasar batas minimum &amp; maksimum stok</small></div>
+        <div class="card"><div class="card-inner">
+          <div class="hp-avg-grid">${hospitalProfileAvgHTML(p)}</div>
+          <p class="hint">Batas otomatis: minimum = rata-rata harian, maksimum = 6× rata-rata. Ubah lewat Edit Profil.</p>
+        </div></div>
+      </section>
+
+      <div class="profile-pref">
+        <div class="pref-copy">
+          <strong>🌙 Mode Gelap</strong>
+          <small class="muted">Ubah tampilan menjadi gelap agar lebih nyaman saat malam.</small>
+        </div>
+        <label class="switch" aria-label="Aktifkan mode gelap">
+          <input type="checkbox" id="hp-dark" ${isDarkMode() ? "checked" : ""}>
+          <i></i>
+        </label>
+      </div>
+
+      <div class="action-row wrap">
+        <button class="btn btn-danger" id="hp-logout">Keluar</button>
+      </div>
+
+      <div id="hp-edit-area"></div>`;
+
+    bindHospitalProfileActions(page, state, paint);
+  }
+
+  paint();
+
+  onValue(db.ref("Users/" + uid), (snap) => {
+    const fresh = snap.val();
+    if (!fresh) return;
+    App.profile = { ...(App.profile || {}), ...fresh };
+    if (!state.editing) paint();
+  });
+
+  onValue(db.ref("emergency_requests").orderByChild("hospitalId").equalTo(uid), (snap) => {
+    const reqs = snap.val() || {};
+    const active = Object.values(reqs).filter(r => r && r.status === "ACTIVE").length;
+    state.activeCount = active;
+    const el = page.querySelector("#hp-stat-active");
+    if (el) el.textContent = String(active);
+  });
+}
+
+function bindHospitalProfileActions(page, state, repaint) {
+  const dark = page.querySelector("#hp-dark");
+  if (dark) dark.onchange = (e) => {
+    const on = !!e.target.checked;
+    setDarkMode(on);
+    toast(on ? "Mode gelap diaktifkan." : "Mode terang diaktifkan.", "success");
+  };
+
+  const logout = page.querySelector("#hp-logout");
+  if (logout) logout.onclick = async () => {
+    if (!await confirmDialog("Keluar dari akun?", "Anda akan diminta login kembali untuk mengakses aplikasi.", "Ya, Keluar")) return;
+    if (App.profileRef) App.profileRef.off("value", App.profileListener);
+    await auth.signOut();
+    App.user = null;
+    App.profile = null;
+    navigate("#/login", true);
+  };
+
+  const edit = page.querySelector("#hp-edit");
+  if (edit) edit.onclick = () => {
+    state.editing = true;
+    renderHospitalEditProfile(page, App.profile, {
+      onDone: () => { state.editing = false; repaint(); },
+      onCancel: () => {
+        state.editing = false;
+        const area = page.querySelector("#hp-edit-area");
+        if (area) area.innerHTML = "";
+      },
+    });
+    const area = page.querySelector("#hp-edit-area");
+    if (area) area.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+}
+
+function renderHospitalEditProfile(page, profile, handlers) {
+  const p = profile || {};
+  const area = page.querySelector("#hp-edit-area");
+  if (!area) return;
+  const uid = App.user.uid;
+  const phoneRaw = (p.phone && String(p.phone).trim() !== "-") ? String(p.phone) : "";
+  const cc = COUNTRY_CODES.map(([v]) => v).find(v => phoneRaw.startsWith(v)) || "+62";
+  const phoneLocal = phoneRaw.replace(cc, "").replace(/^0+/, "");
+  const avgVal = b => {
+    const raw = p.avgDailyUsage && p.avgDailyUsage[b];
+    return raw != null && String(raw).trim() !== "" ? String(raw) : "";
+  };
+
+  area.innerHTML = `
+    <div class="card"><div class="card-inner">
+      <div class="section-head"><h3>✏️ Edit Profil Rumah Sakit</h3><small class="muted">Perubahan langsung dipakai dashboard</small></div>
+      <form id="hp-edit-form" class="form">
+        <label class="field"><span>Nama Rumah Sakit / PMI</span>
+          <input class="input" id="he-name" value="${esc(p.name || "")}" placeholder="contoh: RSUD Kota Bandung" required></label>
+        <label class="field"><span>No. Telepon Kantor</span>
+          <div class="phone-wrap">
+            <select class="input ccode" id="he-cc">${countryCodeOptionsHTML(cc)}</select>
+            <input class="input" id="he-phone" value="${esc(phoneLocal)}" placeholder="contoh: 22 4213 00" required>
+          </div>
+          <small class="hint">Ketik tanpa awalan 0 / +62</small>
+        </label>
+        <div class="grid2">
+          <label class="field"><span>Jam Buka</span><input class="input" id="he-open" type="time" value="${esc(p.openTime || "08:00")}"></label>
+          <label class="field"><span>Jam Tutup</span><input class="input" id="he-close" type="time" value="${esc(p.closeTime || "21:00")}"></label>
+        </div>
+
+        <h4 class="form-sub">Alamat Rumah Sakit</h4>
+        <div class="grid2">
+          <label class="field"><span>Provinsi</span>
+            <input class="input" id="he-province" value="${esc(p.addressProvince || "")}" placeholder="contoh: Jawa Barat" list="dl-provinces"></label>
+          <label class="field"><span>Kota / Kabupaten</span>
+            <input class="input" id="he-city" value="${esc(p.addressCity || "")}" placeholder="contoh: Bandung" list="dl-reg-cities"></label>
+          <label class="field"><span>Kecamatan</span>
+            <input class="input" id="he-district" value="${esc(p.addressDistrict || "")}" placeholder="contoh: Kec. Sumur Bandung" list="dl-reg-districts"></label>
+          <label class="field"><span>Kelurahan / Desa</span>
+            <input class="input" id="he-village" value="${esc(p.addressVillage || "")}" placeholder="contoh: Kel. Babakan Ciamis" list="dl-reg-villages"></label>
+        </div>
+        <label class="field"><span>Alamat — Jalan &amp; No.</span>
+          <input class="input" id="he-street" value="${esc(p.addressStreet || "")}" placeholder="contoh: Jl. Sinkawu No. 6"></label>
+        <div class="grid2">
+          <label class="field"><span>RT</span><input class="input" id="he-rt" value="${esc(p.addressRt || "")}" inputmode="numeric" placeholder="001"></label>
+          <label class="field"><span>RW</span><input class="input" id="he-rw" value="${esc(p.addressRw || "")}" inputmode="numeric" placeholder="002"></label>
+        </div>
+        <label class="field"><span>Kode Pos</span>
+          <input class="input" id="he-postal" value="${esc(p.addressPostal || "")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="40151"></label>
+
+        <div class="hp-readonly">
+          <small>Nomor Izin / Akreditasi</small>
+          <strong>${esc(p.licenseNumber || "-")}</strong>
+          <small class="hint">Nomor izin terkunci. Hubungi admin bila perlu diperbarui.</small>
+        </div>
+
+        <h4 class="form-sub">Rata-rata pemakaian per hari (kantong)</h4>
+        <p class="hint">Batas stok otomatis: minimum = rata-rata, maksimum = 6× rata-rata. Isi 0 bila tidak ada pemakaian rutin.</p>
+        <div class="grid4 hp-avg-edit">
+          ${BLOOD_TYPES.map(b => `
+            <label class="field"><span>${b}</span>
+              <input class="input hp-avg-input" data-b="${b}" type="number" min="0" max="50" step="1" value="${esc(avgVal(b))}" placeholder="0"></label>`).join("")}
+        </div>
+
+        <div class="action-row">
+          <button class="btn btn-primary" type="submit">Simpan Perubahan</button>
+          <button class="btn btn-ghost" type="button" id="he-cancel">Batal</button>
+        </div>
+      </form>
+    </div></div>`;
+
+  const form = area.querySelector("#hp-edit-form");
+  bindCleanInput(form.querySelector("#he-name"), cleanDisplayName);
+  bindCleanInput(form.querySelector("#he-phone"), sanitizePhoneTyping);
+  ["#he-province", "#he-city", "#he-district", "#he-village"].forEach(sel => {
+    bindCleanInput(form.querySelector(sel), cleanRegionName);
+  });
+  bindRegionCascade(form, {
+    ids: { province: "#he-province", city: "#he-city", district: "#he-district", village: "#he-village" },
+    listIds: { province: "dl-provinces", city: "dl-reg-cities", district: "dl-reg-districts", village: "dl-reg-villages" },
+  });
+  bindTimePicker(form.querySelector("#he-open"));
+  bindTimePicker(form.querySelector("#he-close"));
+
+  form.querySelector("#he-cancel").onclick = () => {
+    if (handlers && handlers.onCancel) handlers.onCancel();
+    else area.innerHTML = "";
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const g = id => form.querySelector(id).value.trim();
+    const name = cleanDisplayName(g("#he-name"));
+    if (!name) return toast("Nama rumah sakit wajib diisi", "error");
+    const localPhone = phoneLocalPart(g("#he-phone"));
+    if (!localPhone) return toast("Nomor telepon kantor wajib diisi", "error");
+    if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon kantor tidak valid (8–13 digit)", "error");
+    const openTime = g("#he-open");
+    const closeTime = g("#he-close");
+    const hoursError = operatingHoursError(openTime, closeTime);
+    if (hoursError) return toast(hoursError, "error");
+    const regionValues = {
+      province: g("#he-province"), city: g("#he-city"),
+      district: g("#he-district"), village: g("#he-village"),
+    };
+    // Validasi wilayah hanya saat datanya diubah, supaya akun lama dengan
+    // alamat yang belum cocok dengan daftar wilayah tetap bisa menyimpan
+    // perubahan lain (mis. nomor telepon atau jam operasional).
+    const originalRegion = {
+      province: cleanRegionName(p.addressProvince || ""),
+      city: cleanRegionName(p.addressCity || ""),
+      district: cleanRegionName(p.addressDistrict || ""),
+      village: cleanRegionName(p.addressVillage || ""),
+    };
+    const regionChanged = Object.keys(regionValues)
+      .some(k => cleanRegionName(regionValues[k]) !== originalRegion[k]);
+    if (regionChanged && regionValues.province && regionValues.city) {
+      const regionError = validateRegionSelection(regionValues);
+      if (regionError) return toast(regionError, "error");
+    }
+
+    const avg = {};
+    let avgError = "";
+    form.querySelectorAll(".hp-avg-input").forEach(inp => {
+      const raw = String(inp.value || "").trim();
+      const v = raw === "" ? 0 : Number(raw);
+      if (!Number.isInteger(v) || v < 0 || v > 50) {
+        avgError = "Rata-rata pemakaian harus 0–50 kantong";
+      }
+      avg[inp.dataset.b] = String(Number.isInteger(v) ? Math.max(0, Math.min(50, v)) : 0);
+    });
+    if (avgError) return toast(avgError, "error");
+
+    // Batas stok diturunkan ulang dari rata-rata pemakaian yang baru.
+    const nextProfile = { ...p, avgDailyUsage: avg };
+    const mins = {}, maxs = {}, needs = {};
+    BLOOD_TYPES.forEach(b => {
+      const lim = stockLimitsFor(nextProfile, b,
+        p.stock_min && p.stock_min[b], p.stock_max && p.stock_max[b]);
+      mins[b] = lim.min;
+      maxs[b] = lim.max;
+      const val = Math.max(0, parseInt(p.stock && p.stock[b], 10) || 0);
+      // Aturan yang sama dengan dashboard: di bawah min wajib butuh,
+      // di atas maks tidak butuh, dalam rentang pertahankan pilihan lama.
+      needs[b] = val < lim.min ? true : val > lim.max ? false : !!(p.stock_status && p.stock_status[b]);
+    });
+
+    const updates = {
+      name,
+      phone: form.querySelector("#he-cc").value + localPhone,
+      openTime,
+      closeTime,
+      addressProvince: cleanRegionName(g("#he-province")),
+      addressCity: cleanRegionName(g("#he-city")),
+      addressDistrict: cleanRegionName(g("#he-district")),
+      addressVillage: cleanRegionName(g("#he-village")),
+      addressStreet: g("#he-street"),
+      addressRt: g("#he-rt"),
+      addressRw: g("#he-rw"),
+      addressPostal: g("#he-postal"),
+      avgDailyUsage: avg,
+      stock_min: mins,
+      stock_max: maxs,
+      stock_status: needs,
+    };
+
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = "Menyimpan…";
+    try {
+      await db.ref("Users/" + uid).update(updates);
+      App.profile = { ...(App.profile || {}), ...updates };
+      toast("Profil rumah sakit diperbarui.", "success");
+      if (handlers && handlers.onDone) handlers.onDone();
+      else area.innerHTML = "";
+    } catch (err) {
+      toast("Gagal menyimpan profil: " + (err.message || err), "error");
+      btn.disabled = false;
+      btn.textContent = "Simpan Perubahan";
+    }
+  };
+}
+
 // ---------------------------------------------------------------- DASHBOARD
 registerRoute("hospital", (view) => {
   const page = renderShell(view);

@@ -637,8 +637,14 @@ registerRoute("history", (view) => {
 
 // ---------------------------------------------------------------- PROFIL (semua peran) + EDIT
 registerRoute("profile", (view) => {
-  const uid = App.user.uid;
   const page = renderShell(view);
+  // Rumah sakit punya halaman akun tersendiri: identitas, operasional,
+  // ringkasan stok, dan rata-rata pemakaian harian.
+  if (App.profile && App.profile.role === "HOSPITAL") {
+    renderHospitalProfile(page, App.profile);
+    return;
+  }
+  const uid = App.user.uid;
   const p = App.profile;
   const role = p.role;
 
@@ -677,7 +683,6 @@ registerRoute("profile", (view) => {
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/kyc?filter=PENDING">🪪 Verifikasi KYC</a>` : ""}
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/map">🗺️ Peta &amp; Pemindaian</a>` : ""}
         ${role !== "ADMIN" ? `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>` : ""}
-        ${role === "HOSPITAL" ? `<a class="btn btn-outline" id="pf-hosp-history" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>` : ""}
         <button class="btn btn-danger" id="pf-logout">Keluar</button>
       </div>
     </div></div>
@@ -698,11 +703,6 @@ registerRoute("profile", (view) => {
   };
 
   page.querySelector("#pf-edit").onclick = () => renderEditProfile(page, role);
-  const hospHistory = page.querySelector("#pf-hosp-history");
-  if (hospHistory) hospHistory.onclick = (e) => {
-    e.preventDefault();
-    navigate("#/hospital/history");
-  };
 });
 
 function fullProfileAddress(p) {
