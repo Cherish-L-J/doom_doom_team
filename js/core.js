@@ -189,7 +189,9 @@ function bindProfile(uid) {
     migrateKycPhotos(uid, updated);
     document.dispatchEvent(new CustomEvent("profile-updated"));
     const current = parseHash();
-    if (["login", "register"].includes(current.name)) runRoute();
+    // Jangan render ulang langkah registrasi yang sedang diisi: setiap update
+    // profil (mis. simpan alamat) akan menghapus input yang belum dikirim.
+    if (current.name === "login" || (current.name === "register" && !current.params.length)) runRoute();
   });
 
   // One-time load saat pertama kali: tunggu profil lalu jalankan router.
@@ -201,8 +203,9 @@ function bindProfile(uid) {
       if (!App.user || App.user.uid !== uid) return; // sudah logout / ganti akun
       App.profile = snap.val();
       if (App.profile) {
-        // Profil siap — render halaman yang sesuai dengan URL saat ini.
-        runRoute();
+        const cur = parseHash();
+        if (cur.name === "login" || (cur.name === "register" && !cur.params.length)) runRoute();
+        else if (!["map", "chat", "register"].includes(cur.name)) runRoute();
         return;
       }
       if (attempt < MAX_PROFILE_RETRIES) {

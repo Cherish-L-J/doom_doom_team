@@ -677,7 +677,7 @@ registerRoute("profile", (view) => {
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/kyc?filter=PENDING">🪪 Verifikasi KYC</a>` : ""}
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/map">🗺️ Peta &amp; Pemindaian</a>` : ""}
         ${role !== "ADMIN" ? `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>` : ""}
-        ${role === "HOSPITAL" ? `<a class="btn btn-outline" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>` : ""}
+        ${role === "HOSPITAL" ? `<a class="btn btn-outline" id="pf-hosp-history" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>` : ""}
         <button class="btn btn-danger" id="pf-logout">Keluar</button>
       </div>
     </div></div>
@@ -698,6 +698,11 @@ registerRoute("profile", (view) => {
   };
 
   page.querySelector("#pf-edit").onclick = () => renderEditProfile(page, role);
+  const hospHistory = page.querySelector("#pf-hosp-history");
+  if (hospHistory) hospHistory.onclick = (e) => {
+    e.preventDefault();
+    navigate("#/hospital/history");
+  };
 });
 
 function fullProfileAddress(p) {
@@ -737,10 +742,8 @@ function renderEditProfile(page, role) {
   const p = App.profile;
   const area = page.querySelector("#pf-edit-area");
   const phoneRaw = (p.phone && String(p.phone).trim() !== "-") ? String(p.phone) : "";
-  const ccMatch = phoneRaw.match(/^(\+\d{1,3})/);
-  const cc = ccMatch ? ccMatch[1] : "+62";
-  const phoneLocal = phoneRaw.replace(/^\+\d{1,3}/, "").replace(/^0+/, "");
-  const CC_OPTIONS = [["+62", "🇮🇩 +62"], ["+60", "🇲🇾 +60"], ["+65", "🇸🇬 +65"], ["+1", "🇺🇸 +1"]];
+  const cc = COUNTRY_CODES.map(([v]) => v).find(v => phoneRaw.startsWith(v)) || "+62";
+  const phoneLocal = phoneRaw.replace(cc, "").replace(/^0+/, "");
   area.innerHTML = `
     <div class="card"><div class="card-inner">
       <h3>✏️ Edit Profil</h3>
@@ -749,7 +752,7 @@ function renderEditProfile(page, role) {
           <input class="input" id="e-name" value="${esc(p.name || "")}" placeholder="contoh: Budi Santoso" required></label>
         <label class="field"><span>No. Telepon${role === "ADMIN" ? " (opsional)" : ""}</span>
           <div class="phone-wrap">
-            <select class="input ccode" id="e-cc">${CC_OPTIONS.map(([v, l]) => `<option value="${v}" ${v === cc ? "selected" : ""}>${l}</option>`).join("")}</select>
+            <select class="input ccode" id="e-cc">${countryCodeOptionsHTML(cc)}</select>
             <input class="input" id="e-phone" value="${esc(phoneLocal)}" placeholder="contoh: 812 3456 7890" ${role === "ADMIN" ? "" : "required"}>
           </div>
           <small class="hint">Ketik tanpa awalan 0 / +62</small>
@@ -766,25 +769,23 @@ function renderEditProfile(page, role) {
             <label class="field"><span>Jam Buka</span><input class="input" id="e-open" type="time" value="${esc(p.openTime || "08:00")}"></label>
             <label class="field"><span>Jam Tutup</span><input class="input" id="e-close" type="time" value="${esc(p.closeTime || "21:00")}"></label>
           </div>` : ""}
-        <label class="field"><span>Alamat — Jalan</span>
+        <div class="grid2">
+          <label class="field"><span>Provinsi</span>
+            <input class="input" id="e-province" value="${esc(p.addressProvince || "")}" placeholder="contoh: Jawa Barat" list="dl-provinces"></label>
+          <label class="field"><span>Kota / Kabupaten</span>
+            <input class="input" id="e-city" value="${esc(p.addressCity || "")}" placeholder="contoh: Bandung" list="dl-reg-cities"></label>
+          <label class="field"><span>Kecamatan</span>
+            <input class="input" id="e-district" value="${esc(p.addressDistrict || "")}" placeholder="contoh: Kec. Lengkong" list="dl-reg-districts"></label>
+          <label class="field"><span>Kelurahan / Desa</span>
+            <input class="input" id="e-village" value="${esc(p.addressVillage || "")}" placeholder="contoh: Cikawao" list="dl-reg-villages"></label>
+        </div>
+        <label class="field"><span>Alamat — Jalan &amp; No.</span>
           <input class="input" id="e-street" value="${esc(p.addressStreet || "")}" placeholder="contoh: Jl. Asia Afrika No. 8"></label>
         <div class="grid2">
           <label class="field"><span>RT</span>
             <input class="input" id="e-rt" value="${esc(p.addressRt || "")}" inputmode="numeric" placeholder="001"></label>
           <label class="field"><span>RW</span>
             <input class="input" id="e-rw" value="${esc(p.addressRw || "")}" inputmode="numeric" placeholder="002"></label>
-        </div>
-        <div class="grid2">
-          <label class="field"><span>Kelurahan / Desa</span>
-            <input class="input" id="e-village" value="${esc(p.addressVillage || "")}" placeholder="contoh: Cikawao"></label>
-          <label class="field"><span>Kecamatan</span>
-            <input class="input" id="e-district" value="${esc(p.addressDistrict || "")}" placeholder="contoh: Kec. Lengkong"></label>
-        </div>
-        <div class="grid2">
-          <label class="field"><span>Kota / Kabupaten</span>
-            <input class="input" id="e-city" value="${esc(p.addressCity || "")}" placeholder="contoh: Bandung" list="dl-cities"></label>
-          <label class="field"><span>Provinsi</span>
-            <input class="input" id="e-province" value="${esc(p.addressProvince || "")}" placeholder="contoh: Jawa Barat" list="dl-provinces"></label>
         </div>
         <label class="field"><span>Kode Pos</span>
           <input class="input" id="e-postal" value="${esc(p.addressPostal || "")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="40111"></label>
@@ -796,21 +797,48 @@ function renderEditProfile(page, role) {
     </div></div>`;
 
   const form = area.querySelector("#ef");
+  bindCleanInput(form.querySelector("#e-name"), cleanDisplayName);
+  bindCleanInput(form.querySelector("#e-phone"), sanitizePhoneTyping);
+  ["#e-province", "#e-city", "#e-district", "#e-village"].forEach(sel => {
+    bindCleanInput(form.querySelector(sel), cleanRegionName);
+  });
+  bindRegionCascade(form, {
+    ids: { province: "#e-province", city: "#e-city", district: "#e-district", village: "#e-village" },
+    listIds: { province: "dl-provinces", city: "dl-reg-cities", district: "dl-reg-districts", village: "dl-reg-villages" },
+  });
+  bindTimePicker(form.querySelector("#e-open"));
+  bindTimePicker(form.querySelector("#e-close"));
+
   form.onsubmit = async (e) => {
     e.preventDefault();
     const g = id => form.querySelector(id).value.trim();
-    const localPhone = g("#e-phone").replace(/\s+/g, "");
+    const localPhone = phoneLocalPart(g("#e-phone"));
     if (localPhone) {
-      if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0", "error");
       if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid", "error");
     } else if (role !== "ADMIN") {
       return toast("Nomor telepon wajib diisi", "error");
     }
+    if (role === "HOSPITAL") {
+      const hoursError = operatingHoursError(g("#e-open"), g("#e-close"));
+      if (hoursError) return toast(hoursError, "error");
+    }
+    const regionValues = {
+      province: g("#e-province"), city: g("#e-city"),
+      district: g("#e-district"), village: g("#e-village"),
+    };
+    const hasRegionValue = regionValues.province && regionValues.city
+      && regionValues.city !== "Kota belum diatur";
+    if (hasRegionValue) {
+      const regionError = validateRegionSelection(regionValues);
+      if (regionError) return toast(regionError, "error");
+    }
     const updates = {
-      name: g("#e-name"),
+      name: cleanDisplayName(g("#e-name")),
       addressStreet: g("#e-street"), addressRt: g("#e-rt"), addressRw: g("#e-rw"),
-      addressVillage: g("#e-village"), addressDistrict: g("#e-district"),
-      addressCity: g("#e-city"), addressProvince: g("#e-province"),
+      addressVillage: cleanRegionName(g("#e-village")),
+      addressDistrict: cleanRegionName(g("#e-district")),
+      addressCity: cleanRegionName(g("#e-city")),
+      addressProvince: cleanRegionName(g("#e-province")),
       addressPostal: g("#e-postal"),
     };
     if (localPhone) updates.phone = form.querySelector("#e-cc").value + localPhone;
@@ -818,9 +846,10 @@ function renderEditProfile(page, role) {
     if (role === "HOSPITAL") { updates.openTime = g("#e-open"); updates.closeTime = g("#e-close"); }
     try {
       await db.ref("Users/" + App.user.uid).update(updates);
+      App.profile = { ...(App.profile || {}), ...updates };
       toast("Profil diperbarui.", "success");
       area.innerHTML = "";
-      renderProfileFields(page, { ...p, ...updates }, role);
+      renderProfileFields(page, App.profile, role);
     } catch (err) { toast("Gagal: " + err.message, "error"); }
   };
   form.querySelector("#e-cancel").onclick = () => { area.innerHTML = ""; };

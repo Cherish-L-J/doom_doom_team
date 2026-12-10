@@ -191,6 +191,106 @@ function esc(s) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// ---------------------------------------------------------------- Status akun & sanitasi input
+function isVerifiedAccount(profile) {
+  return String((profile && profile.isVerified) || "").toLowerCase() === "true";
+}
+function isRejectedAccount(profile) {
+  return String((profile && profile.isVerified) || "").toLowerCase() === "rejected";
+}
+function kycStateOf(profile) {
+  if (isVerifiedAccount(profile)) return "VERIFIED";
+  if (isRejectedAccount(profile)) return "REJECTED";
+  return "PENDING";
+}
+
+// Nomor telepon kantor/HP: buang karakter aneh, tapi tetap izinkan pemisah
+// yang lazim diketik (spasi, tanda hubung, titik, kurung, plus).
+function sanitizePhoneTyping(value) {
+  return String(value == null ? "" : value)
+    .replace(/[^\d\s()+.-]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\s+/, "")
+    .slice(0, 24);
+}
+function phoneDigits(value) {
+  return String(value == null ? "" : value).replace(/\D/g, "");
+}
+// Bagian nomor lokal (tanpa kode negara / awalan 0) agar bisa divalidasi
+// dan digabung kembali dengan kode negara pilihan pengguna.
+function phoneLocalPart(value) {
+  let d = phoneDigits(value);
+  if (d.startsWith("0")) d = d.replace(/^0+/, "");
+  else if (d.startsWith("62")) d = d.slice(2);
+  return d;
+}
+
+// Membersihkan input langsung saat diketik tanpa membuat kursor melompat liar.
+function bindCleanInput(input, cleaner) {
+  if (!input || typeof cleaner !== "function") return;
+  const apply = () => {
+    const before = input.value;
+    const next = cleaner(before);
+    if (next === before) return;
+    const pos = input.selectionStart == null ? next.length : input.selectionStart;
+    input.value = next;
+    const caret = Math.max(0, Math.min(next.length, pos + (next.length - before.length)));
+    try { input.setSelectionRange(caret, caret); } catch (e) {}
+  };
+  input.addEventListener("input", apply);
+  input.addEventListener("blur", apply);
+}
+
+// Draf kecil per-tahap agar pilihan wilayah tidak hilang saat pengguna
+// menavigasi mundur/maju di wizard registrasi. Disimpan di sessionStorage.
+function loadFormDraft(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    const data = raw ? JSON.parse(raw) : null;
+    return (data && typeof data === "object") ? data : {};
+  } catch (e) { return {}; }
+}
+function saveFormDraft(key, data) {
+  try { sessionStorage.setItem(key, JSON.stringify(data || {})); } catch (e) {}
+}
+function clearFormDraft(key) {
+  try { sessionStorage.removeItem(key); } catch (e) {}
+}
+
+// Nama wilayah/nama badan: cegah karakter kontrol/emoji/simbol aneh masuk ke data.
+function cleanRegionName(value) {
+  return String(value == null ? "" : value)
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/[^\p{L}\p{N}\s.'’\-\/]/gu, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\s+/, "");
+}
+function cleanDisplayName(value) {
+  return String(value == null ? "" : value)
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/[^\p{L}\p{N}\s.'’\-\/&()]/gu, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\s+/, "");
+}
+
+// "HH:MM" → menit sejak tengah malam. Mengembalikan null untuk format tidak valid.
+function timeToMinutes(value) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
+  if (!m) return null;
+  const h = +m[1], min = +m[2];
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+function operatingHoursError(open, close) {
+  const a = timeToMinutes(open);
+  const b = timeToMinutes(close);
+  if (a == null || b == null) return "Format jam buka/tutup tidak valid.";
+  // 00:00 – 00:00 berarti operasional 24 jam, bukan kesalahan.
+  if (a === b && a !== 0) return "Jam buka dan jam tutup tidak boleh sama.";
+  if (b < a) return "Jam tutup harus lebih akhir daripada jam buka.";
+  return "";
+}
+
 // URL absolut untuk tautan hash (dipakai tombol bagikan broadcast).
 function absoluteAppUrl(hashPath) {
   const base = location.href.split("#")[0];
@@ -406,6 +506,196 @@ function fmtEta(seconds) {
 const ID_PROVINCES = ["Aceh","Sumatera Utara","Sumatera Barat","Riau","Kepulauan Riau","Jambi","Sumatera Selatan","Bengkulu","Lampung","Kepulauan Bangka Belitung","DKI Jakarta","Jawa Barat","Jawa Tengah","DI Yogyakarta","Jawa Timur","Banten","Bali","Nusa Tenggara Barat","Nusa Tenggara Timur","Kalimantan Barat","Kalimantan Tengah","Kalimantan Selatan","Kalimantan Timur","Kalimantan Utara","Sulawesi Utara","Gorontalo","Sulawesi Tengah","Sulawesi Barat","Sulawesi Selatan","Sulawesi Tenggara","Maluku","Maluku Utara","Papua","Papua Barat"];
 const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semarang","Solo","Magelang","Yogyakarta","Surabaya","Malang","Sidoarjo","Gresik","Kediri","Serang","Tangerang","Tangerang Selatan","Cilegon","Denpasar","Mataram","Kupang","Pontianak","Palangka Raya","Banjarmasin","Samarinda","Balikpapan","Tarakan","Makassar","Parepare","Palu","Manado","Gorontalo","Mamuju","Kendari","Ambon","Ternate","Jayapura","Sorong","Banda Aceh","Medan","Padang","Pekanbaru","Batam","Tanjung Pinang","Jambi","Palembang","Lubuklinggau","Bengkulu","Bandar Lampung","Metro","Pangkalpinang","Cirebon","Sukabumi","Tasikmalaya","Purwokerto","Cilacap","Klaten","Salatiga","Madiun","Jember","Probolinggo","Batang","Tegal"];
 
+// Kode negara yang umum dipakai. Nilai disimpan apa adanya (mis. "+62") agar
+// normalisasi nomor telepon kantor yang sudah ada tetap kompatibel.
+const COUNTRY_CODES = [
+  ["+62", "🇮🇩 Indonesia (+62)"], ["+60", "🇲🇾 Malaysia (+60)"], ["+65", "🇸🇬 Singapura (+65)"],
+  ["+1", "🇺🇸/🇨🇦 Amerika/Kanada (+1)"], ["+81", "🇯🇵 Jepang (+81)"], ["+82", "🇰🇷 Korea Selatan (+82)"],
+  ["+86", "🇨🇳 Tiongkok (+86)"], ["+44", "🇬🇧 Inggris (+44)"], ["+61", "🇦🇺 Australia (+61)"],
+  ["+63", "🇵🇭 Filipina (+63)"], ["+66", "🇹🇭 Thailand (+66)"], ["+84", "🇻🇳 Vietnam (+84)"],
+  ["+91", "🇮🇳 India (+91)"], ["+92", "🇵🇰 Pakistan (+92)"], ["+880", "🇧🇩 Bangladesh (+880)"],
+  ["+94", "🇱🇰 Sri Lanka (+94)"], ["+971", "🇦🇪 UEA (+971)"], ["+966", "🇸🇦 Arab Saudi (+966)"],
+  ["+90", "🇹🇷 Turki (+90)"], ["+20", "🇪🇬 Mesir (+20)"], ["+27", "🇿🇦 Afrika Selatan (+27)"],
+  ["+31", "🇳🇱 Belanda (+31)"], ["+33", "🇫🇷 Prancis (+33)"], ["+34", "🇪🇸 Spanyol (+34)"],
+  ["+39", "🇮🇹 Italia (+39)"], ["+49", "🇩🇪 Jerman (+49)"], ["+7", "🇷🇺 Rusia (+7)"],
+  ["+55", "🇧🇷 Brasil (+55)"], ["+64", "🇳🇿 Selandia Baru (+64)"], ["+852", "🇭🇰 Hong Kong (+852)"],
+  ["+353", "🇮🇪 Irlandia (+353)"],
+];
+function countryCodeOptionsHTML(selected) {
+  const cur = selected || "+62";
+  return COUNTRY_CODES.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
+}
+
+// Klik di mana pun pada input jam membuka pemilih waktu, bukan hanya ikon jam.
+function bindTimePicker(input) {
+  if (!input) return;
+  input.classList.add("time-input");
+  const openPicker = () => {
+    try {
+      if (typeof input.showPicker === "function") input.showPicker();
+    } catch (e) { /* browser tanpa dukungan showPicker tetap memakai picker bawaan */ }
+  };
+  input.addEventListener("click", openPicker);
+  input.addEventListener("focus", openPicker);
+}
+
+// ---------------------------------------------------------------- Data wilayah bertingkat
+let regionDataPromise = null;
+function loadRegionData() {
+  if (window.ID_REGION_DATA && Object.keys(window.ID_REGION_DATA).length) {
+    return Promise.resolve(window.ID_REGION_DATA);
+  }
+  if (regionDataPromise) return regionDataPromise;
+  regionDataPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "js/regions-data.js";
+    script.async = true;
+    script.onload = () => resolve(window.ID_REGION_DATA || {});
+    script.onerror = () => {
+      regionDataPromise = null;
+      reject(new Error("Data wilayah gagal dimuat"));
+    };
+    document.head.appendChild(script);
+  });
+  return regionDataPromise;
+}
+
+// Normalisasi nama wilayah agar cocok meski pengguna mengetik "Kec.", "Kota",
+// atau spasi berlebih. Kunci data tetap memakai nama asli dari dataset.
+function regionNorm(value) {
+  return String(value == null ? "" : value)
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/\s+/g, " ").trim()
+    .replace(/^(kecamatan|kec\.|kelurahan|kel\.|desa|kota administrasi|kabupaten administrasi|kota|kabupaten)\s+/i, "");
+}
+function regionRawNorm(value) {
+  return String(value == null ? "" : value)
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/\s+/g, " ").trim();
+}
+function findRegionKey(obj, value) {
+  if (!obj || !value) return null;
+  const keys = Object.keys(obj);
+  // Cocokkan dulu nama persis (mis. "Kota Bandung" vs "Kabupaten Bandung"
+  // harus dibedakan). Singkatan seperti "Bandung" hanya diterima bila tidak ambigu.
+  const rawNeedle = regionRawNorm(value);
+  const exactRaw = keys.find(k => regionRawNorm(k) === rawNeedle);
+  if (exactRaw) return exactRaw;
+  const needle = regionNorm(value);
+  if (!needle) return null;
+  const loose = keys.filter(k => regionNorm(k) === needle);
+  return loose.length === 1 ? loose[0] : null;
+}
+function setDatalistOptions(id, values) {
+  const dl = document.getElementById(id);
+  if (!dl) return;
+  dl.innerHTML = (values || []).map(v => `<option value="${esc(v)}"></option>`).join("");
+}
+
+/**
+ * Pasang cascading Provinsi → Kabupaten/Kota → Kecamatan → Kelurahan/Desa.
+ * Input tetap berupa teks + datalist agar pengguna bisa mengetik/filter cepat.
+ */
+function bindRegionCascade(root, opts = {}) {
+  const ids = Object.assign({
+    province: "#a-province", city: "#a-city", district: "#a-district", village: "#a-village",
+  }, opts.ids || {});
+  const listIds = Object.assign({
+    province: "dl-provinces", city: "dl-reg-cities", district: "dl-reg-districts", village: "dl-reg-villages",
+  }, opts.listIds || {});
+  const el = {};
+  Object.keys(ids).forEach(k => { el[k] = root.querySelector(ids[k]); });
+  if (!el.province || !el.city || !el.district || !el.village) return;
+
+  let data = {};
+  const currentProvince = () => findRegionKey(data, el.province.value);
+  const currentCity = () => {
+    const p = currentProvince();
+    return p ? findRegionKey(data[p], el.city.value) : null;
+  };
+  const currentDistrict = () => {
+    const p = currentProvince(), c = currentCity();
+    return (p && c) ? findRegionKey(data[p][c], el.district.value) : null;
+  };
+
+  function applyDistrict(keepValues) {
+    const p = currentProvince(), c = currentCity(), d = currentDistrict();
+    const villages = (p && c && d) ? (data[p][c][d] || []) : [];
+    setDatalistOptions(listIds.village, villages);
+    if (!keepValues && villages.length && !villages.some(v => regionNorm(v) === regionNorm(el.village.value))) {
+      el.village.value = "";
+    }
+  }
+  function applyCity(keepValues) {
+    const p = currentProvince();
+    const districts = p ? Object.keys(data[p][currentCity()] || {}) : [];
+    setDatalistOptions(listIds.district, districts);
+    if (!keepValues && districts.length && !findRegionKey(data[p] && data[p][currentCity()] || {}, el.district.value)) {
+      el.district.value = "";
+    }
+    applyDistrict(keepValues);
+  }
+  function applyProvince(keepValues) {
+    const p = currentProvince();
+    const cities = p ? Object.keys(data[p]) : [];
+    setDatalistOptions(listIds.city, cities);
+    if (!keepValues && cities.length && !findRegionKey(data[p] || {}, el.city.value)) {
+      el.city.value = "";
+    }
+    applyCity(keepValues);
+  }
+
+  function ready() {
+    setDatalistOptions(listIds.province, Object.keys(data));
+    applyProvince(true);
+  }
+
+  const onProvince = () => {
+    // Saat mengetik, jangan hapus pilihan anak kecuali nama provinsi sudah persis.
+    applyProvince(!!currentProvince());
+  };
+  const onCity = () => applyCity(!!currentCity());
+  const onDistrict = () => applyDistrict(!!currentDistrict());
+  el.province.addEventListener("input", onProvince);
+  el.province.addEventListener("change", () => applyProvince(false));
+  el.city.addEventListener("input", onCity);
+  el.city.addEventListener("change", () => applyCity(false));
+  el.district.addEventListener("input", onDistrict);
+  el.district.addEventListener("change", () => applyDistrict(false));
+
+  loadRegionData().then(d => {
+    data = d || {};
+    ready();
+  }).catch(() => { /* biarkan input teks + datalist lama tetap berfungsi */ });
+}
+
+function validateRegionSelection(values) {
+  const data = window.ID_REGION_DATA;
+  if (!data || !Object.keys(data).length) return "";
+  const v = values || {};
+  const p = findRegionKey(data, v.province);
+  if (!p) return "Provinsi belum dipilih dari daftar wilayah.";
+  const c = findRegionKey(data[p], v.city);
+  if (!c) return "Kabupaten/Kota tidak sesuai dengan provinsi yang dipilih.";
+  const d = findRegionKey(data[p][c], v.district);
+  if (!d) return "Kecamatan tidak sesuai dengan kabupaten/kota yang dipilih.";
+  const villages = data[p][c][d] || [];
+  if (villages.length && v.village && !villages.some(x => regionNorm(x) === regionNorm(v.village))) {
+    return "Kelurahan/Desa tidak sesuai dengan kecamatan yang dipilih.";
+  }
+  return "";
+}
+
+/** Datalist alamat Indonesia (dipakai di semua form alamat). */
+function datalistHTML() {
+  return `
+    <datalist id="dl-provinces">${ID_PROVINCES.map(p => `<option value="${p}">`).join("")}</datalist>
+    <datalist id="dl-cities">${ID_CITIES.map(c => `<option value="${c}">`).join("")}</datalist>
+    <datalist id="dl-reg-cities"></datalist>
+    <datalist id="dl-reg-districts"></datalist>
+    <datalist id="dl-reg-villages"></datalist>`;
+}
+
 /** Normalisasi nomor HP Indonesia: 08xx / 8xx / 62xx → +628xx. */
 function normalizePhone(raw) {
   let s = String(raw || "").replace(/[^\d+]/g, "");
@@ -435,18 +725,24 @@ function pwValid(pw) { return PASSWORD_RE.test(pw || ""); }
  */
 function pwFieldHTML(id, placeholder) {
   return `
-    <div class="pw-wrap">
-      <input class="input" id="${id}" type="password" placeholder="${placeholder}" autocomplete="new-password" required>
-      <button type="button" class="pw-eye" data-eye="${id}" aria-label="Tampilkan password">👁</button>
+    <div class="field pw-field">
+      <span>Password</span>
+      <div class="pw-wrap">
+        <input class="input" id="${id}" type="password" placeholder="${placeholder}" autocomplete="new-password" required>
+        <button type="button" class="pw-eye" data-eye="${id}" aria-label="Tampilkan password">👁</button>
+      </div>
+      <ul class="pw-rules" data-rules="${id}">
+        ${pwChecks("").map(c => `<li data-rule="${c.key}">${c.label}</li>`).join("")}
+      </ul>
     </div>
-    <div class="pw-wrap">
-      <input class="input" id="${id}-confirm" type="password" placeholder="Ketik ulang password" autocomplete="new-password" required>
-      <button type="button" class="pw-eye" data-eye="${id}-confirm" aria-label="Tampilkan password">👁</button>
-    </div>
-    <ul class="pw-rules" data-rules="${id}">
-      ${pwChecks("").map(c => `<li data-rule="${c.key}">${c.label}</li>`).join("")}
-    </ul>
-    <small class="hint" data-pwmsg="${id}"></small>`;
+    <div class="field pw-field">
+      <span>Konfirmasi Password</span>
+      <div class="pw-wrap">
+        <input class="input" id="${id}-confirm" type="password" placeholder="Ketik ulang password" autocomplete="new-password" required>
+        <button type="button" class="pw-eye" data-eye="${id}-confirm" aria-label="Tampilkan password">👁</button>
+      </div>
+      <small class="hint pw-match" data-pwmsg="${id}" aria-live="polite">Ketik ulang password untuk mencocokkan.</small>
+    </div>`;
 }
 
 function bindPasswordPair(root, id) {
@@ -473,20 +769,18 @@ function bindPasswordPair(root, id) {
       });
     }
     if (msg) {
-      if (conf.value && conf.value !== pw.value) msg.textContent = "✕ Konfirmasi password belum sama";
-      else if (pwValid(pw.value) && conf.value === pw.value) msg.textContent = "✓ Password valid";
-      else msg.textContent = "";
+      const typed = !!conf.value;
+      const match = typed && conf.value === pw.value;
+      msg.classList.toggle("ok", match);
+      msg.classList.toggle("err", typed && !match);
+      msg.textContent = !typed
+        ? "Ketik ulang password untuk mencocokkan."
+        : match
+        ? "✓ Konfirmasi password sesuai."
+        : "✕ Konfirmasi password belum sesuai dengan password.";
     }
   }
   [pw, conf].forEach(i => i.addEventListener("input", refresh));
   refresh();
   return { valid: () => pwValid(pw.value) && conf.value === pw.value };
 }
-
-/** Datalist alamat Indonesia (dipakai di semua form alamat). */
-function datalistHTML() {
-  return `
-    <datalist id="dl-provinces">${ID_PROVINCES.map(p => `<option value="${p}">`).join("")}</datalist>
-    <datalist id="dl-cities">${ID_CITIES.map(c => `<option value="${c}">`).join("")}</datalist>`;
-}
-

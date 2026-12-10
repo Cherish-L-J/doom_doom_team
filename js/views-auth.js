@@ -140,14 +140,12 @@ function renderDonorStep1(body) {
         <input class="input" id="d-email" type="email" placeholder="contoh: budi@email.com" required></label>
       <label class="field"><span>No. Telepon (WhatsApp aktif)</span>
         <div class="phone-wrap">
-          <select class="input ccode" id="d-cc"><option value="+62">🇮🇩 +62</option><option value="+60">🇲🇾 +60</option><option value="+65">🇸🇬 +65</option><option value="+1">🇺🇸 +1</option></select>
+          <select class="input ccode" id="d-cc">${countryCodeOptionsHTML("+62")}</select>
           <input class="input" id="d-phone" type="tel" placeholder="contoh: 812 3456 7890" required>
         </div>
         <small class="hint">Kode negara otomatis — cukup ketik nomor tanpa awalan 0 / +62</small>
       </label>
-      <label class="field"><span>Password</span>
-        ${pwFieldHTML("d-pass", "contoh: Darah4Life!")}
-      </label>
+      ${pwFieldHTML("d-pass", "contoh: Darah4Life!")}
       <label class="field"><span>Golongan Darah</span>
         <select class="input" id="d-blood" required>${BLOOD_TYPES.map(b => `<option>${b}</option>`).join("")}</select></label>
       <label class="field"><span>Tempat Lahir (kota/kabupaten — bisa diketik)</span>
@@ -164,29 +162,33 @@ function renderDonorStep1(body) {
     </form>`;
 
   const pwCtl = bindPasswordPair(body, "d-pass");
+  bindCleanInput(body.querySelector("#d-name"), cleanDisplayName);
+  bindCleanInput(body.querySelector("#d-phone"), sanitizePhoneTyping);
 
   body.querySelector("#f1").onsubmit = async (e) => {
     e.preventDefault();
     const g = id => body.querySelector(id).value.trim();
     const email = g("#d-email");
     const cc = body.querySelector("#d-cc").value;
-    const localPhone = g("#d-phone").replace(/\s+/g, "");
-    if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0 — cukup 812...", "error");
+    const localPhone = phoneLocalPart(body.querySelector("#d-phone").value);
+    if (!localPhone) return toast("Nomor telepon wajib diisi", "error");
     if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid (8–13 digit)", "error");
-    const phone = localPhone.startsWith("+") ? localPhone : cc + localPhone;
+    const phone = cc + localPhone;
     if (!pwCtl.valid()) return toast("Password belum valid atau konfirmasi belum sama", "error");
     try {
       if (await isPhoneTaken(phone)) return toast("Nomor telepon sudah terdaftar", "error");
       const cred = await auth.createUserWithEmailAndPassword(email, body.querySelector("#d-pass").value);
       App.user = cred.user;
       const birthDate = dateInputToDmy(body.querySelector("#d-birthdate").value);
-      await db.ref("Users/" + cred.user.uid).update({
-        name: g("#d-name"), email, phone, role: "DONOR",
+      const updates = {
+        name: cleanDisplayName(g("#d-name")), email, phone, role: "DONOR",
         bloodType: g("#d-blood"), height: g("#d-height"), weight: g("#d-weight"),
-        birthPlace: g("#d-birthplace"), birthDate,
+        birthPlace: cleanRegionName(g("#d-birthplace")), birthDate,
         isVerified: "false", totalDonation: 0, lastDonationDate: "-",
         addressCity: "Kota belum diatur",
-      });
+      };
+      await db.ref("Users/" + cred.user.uid).update(updates);
+      App.profile = { ...(App.profile || {}), ...updates };
       bindProfile(cred.user.uid);
       toast("Registrasi Tahap 1 Berhasil");
       navigate("#/register/donor/2");
@@ -199,25 +201,31 @@ function renderDonorStep1(body) {
 
 function renderDonorStep2(body) {
   if (!App.user) return navigate("#/login");
+  const p = App.profile || {};
+  const d = loadFormDraft("reg-donor-2");
+  const v = k => esc(d[k] != null ? d[k] : (p[k] || ""));
+  const cityVal = d.addressCity != null
+    ? esc(d.addressCity)
+    : esc(p.addressCity && p.addressCity !== "Kota belum diatur" ? p.addressCity : "");
   body.innerHTML = `
     <h2 class="form-title">Alamat KTP & Foto</h2>
     <form id="f2" class="form">
       <div class="grid2">
         <label class="field"><span>Provinsi</span>
-          <input class="input" id="a-province" list="dl-provinces" placeholder="contoh: Jawa Barat" required></label>
+          <input class="input" id="a-province" list="dl-provinces" value="${v("addressProvince")}" placeholder="contoh: Jawa Barat" required></label>
         <label class="field"><span>Kota / Kabupaten</span>
-          <input class="input" id="a-city" list="dl-cities" placeholder="contoh: Bandung" required></label>
+          <input class="input" id="a-city" list="dl-reg-cities" value="${cityVal}" placeholder="contoh: Bandung" required></label>
         <label class="field"><span>Kecamatan</span>
-          <input class="input" id="a-district" placeholder="contoh: Kec. Cibeunying" required></label>
+          <input class="input" id="a-district" list="dl-reg-districts" value="${v("addressDistrict")}" placeholder="contoh: Kec. Cibeunying" required></label>
         <label class="field"><span>Kelurahan / Desa</span>
-          <input class="input" id="a-village" placeholder="contoh: Kel. Babakan Ciamis" required></label>
+          <input class="input" id="a-village" list="dl-reg-villages" value="${v("addressVillage")}" placeholder="contoh: Kel. Babakan Ciamis" required></label>
         <label class="field"><span>Jalan &amp; No. Rumah</span>
-          <input class="input" id="a-street" placeholder="contoh: Jl. Asia Afrika No. 8" required></label>
+          <input class="input" id="a-street" value="${v("addressStreet")}" placeholder="contoh: Jl. Asia Afrika No. 8" required></label>
         <div class="grid2">
-          <label class="field"><span>RT</span><input class="input" id="a-rt" placeholder="001" required></label>
-          <label class="field"><span>RW</span><input class="input" id="a-rw" placeholder="002" required></label>
+          <label class="field"><span>RT</span><input class="input" id="a-rt" value="${v("addressRt")}" placeholder="001" required></label>
+          <label class="field"><span>RW</span><input class="input" id="a-rw" value="${v("addressRw")}" placeholder="002" required></label>
         </div>
-        <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" inputmode="numeric" pattern="[0-9]{5}" placeholder="contoh: 40111" required></label>
+        <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" value="${v("addressPostal")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="contoh: 40111" required></label>
       </div>
       <label class="field"><span>Foto KTP</span>
         <input type="file" id="a-ktp" accept="image/*" class="input" required>
@@ -226,6 +234,21 @@ function renderDonorStep2(body) {
       </label>
       <button class="btn btn-primary btn-block" type="submit">Simpan Alamat & Lanjut</button>
     </form>`;
+
+  ["#a-province", "#a-city", "#a-district", "#a-village"].forEach(sel => {
+    bindCleanInput(body.querySelector(sel), cleanRegionName);
+  });
+  bindRegionCascade(body);
+  const donorAddrFields = {
+    addressProvince: "#a-province", addressCity: "#a-city", addressDistrict: "#a-district",
+    addressVillage: "#a-village", addressStreet: "#a-street", addressRt: "#a-rt",
+    addressRw: "#a-rw", addressPostal: "#a-postal",
+  };
+  body.querySelector("#f2").addEventListener("input", () => {
+    const data = {};
+    Object.entries(donorAddrFields).forEach(([k, sel]) => { data[k] = body.querySelector(sel).value; });
+    saveFormDraft("reg-donor-2", data);
+  });
 
   body.querySelector("#a-ktp").onchange = (e) => {
     const f = e.target.files[0];
@@ -237,16 +260,26 @@ function renderDonorStep2(body) {
     const g = id => body.querySelector(id).value.trim();
     const file = body.querySelector("#a-ktp").files[0];
     if (!file) return toast("Foto KTP wajib diunggah", "error");
+    const regionError = validateRegionSelection({
+      province: g("#a-province"), city: g("#a-city"),
+      district: g("#a-district"), village: g("#a-village"),
+    });
+    if (regionError) return toast(regionError, "error");
     try {
       const ktpB64 = await fileToScaledBase64(file);
-      await db.ref("Users/" + App.user.uid).update({
-        addressProvince: g("#a-province"), addressCity: g("#a-city"),
-        addressDistrict: g("#a-district"), addressVillage: g("#a-village"),
+      const updates = {
+        addressProvince: cleanRegionName(g("#a-province")),
+        addressCity: cleanRegionName(g("#a-city")),
+        addressDistrict: cleanRegionName(g("#a-district")),
+        addressVillage: cleanRegionName(g("#a-village")),
         addressStreet: g("#a-street"), addressRt: g("#a-rt"), addressRw: g("#a-rw"),
         addressPostal: g("#a-postal"),
-      });
+      };
+      await db.ref("Users/" + App.user.uid).update(updates);
       // Foto KTP dipisah dari /Users agar tidak terbaca pengguna lain.
       await db.ref("PrivateUsers/" + App.user.uid).update({ ktpPhotoBase64: ktpB64 });
+      App.profile = { ...(App.profile || {}), ...updates };
+      clearFormDraft("reg-donor-2");
       navigate("#/register/donor/3");
     } catch (err) { toast("Gagal menyimpan alamat: " + err.message, "error"); }
   };
@@ -321,14 +354,12 @@ function renderHospStep1(body) {
         <input class="input" id="h-email" type="email" placeholder="contoh: admin@rsudbandung.co.id" required></label>
       <label class="field"><span>No. Telepon (kantor)</span>
         <div class="phone-wrap">
-          <select class="input ccode" id="h-cc"><option value="+62">🇮🇩 +62</option><option value="+60">🇲🇾 +60</option><option value="+65">🇸🇬 +65</option><option value="+1">🇺🇸 +1</option></select>
+          <select class="input ccode" id="h-cc">${countryCodeOptionsHTML("+62")}</select>
           <input class="input" id="h-phone" type="tel" placeholder="contoh: 22 4213 00" required>
         </div>
         <small class="hint">Kode negara otomatis — ketik tanpa awalan 0 / +62</small>
       </label>
-      <label class="field"><span>Password</span>
-        ${pwFieldHTML("h-pass", "contoh: RSbandung4!")}
-      </label>
+      ${pwFieldHTML("h-pass", "contoh: RSbandung4!")}
       <div class="grid2">
         <label class="field"><span>Jam Buka</span>
           <input class="input" id="h-open" type="time" value="08:00" required></label>
@@ -339,25 +370,35 @@ function renderHospStep1(body) {
     </form>`;
 
   const pwCtl = bindPasswordPair(body, "h-pass");
+  bindCleanInput(body.querySelector("#h-name"), cleanDisplayName);
+  bindCleanInput(body.querySelector("#h-phone"), sanitizePhoneTyping);
+  bindTimePicker(body.querySelector("#h-open"));
+  bindTimePicker(body.querySelector("#h-close"));
 
   body.querySelector("#h1").onsubmit = async (e) => {
     e.preventDefault();
     const g = id => body.querySelector(id).value.trim();
     const cc = body.querySelector("#h-cc").value;
-    const localPhone = g("#h-phone").replace(/\s+/g, "");
-    if (localPhone.startsWith("0")) return toast("Ketik nomor tanpa awalan 0 — cukup 22...", "error");
-    if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid (8–13 digit)", "error");
+    const localPhone = phoneLocalPart(body.querySelector("#h-phone").value);
+    if (!localPhone) return toast("Nomor telepon kantor wajib diisi", "error");
+    if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon kantor tidak valid (8–13 digit)", "error");
+    const openTime = g("#h-open");
+    const closeTime = g("#h-close");
+    const hoursError = operatingHoursError(openTime, closeTime);
+    if (hoursError) return toast(hoursError, "error");
     const phone = cc + localPhone;
     if (!pwCtl.valid()) return toast("Password belum valid atau konfirmasi belum sama", "error");
     try {
       if (await isPhoneTaken(phone)) return toast("Nomor telepon sudah terdaftar", "error");
       const cred = await auth.createUserWithEmailAndPassword(g("#h-email"), body.querySelector("#h-pass").value);
       App.user = cred.user;
-      await db.ref("Users/" + cred.user.uid).update({
-        name: g("#h-name"), email: g("#h-email"), phone,
-        role: "HOSPITAL", openTime: g("#h-open"), closeTime: g("#h-close"),
+      const updates = {
+        name: cleanDisplayName(g("#h-name")), email: g("#h-email"), phone,
+        role: "HOSPITAL", openTime, closeTime,
         isVerified: "false",
-      });
+      };
+      await db.ref("Users/" + cred.user.uid).update(updates);
+      App.profile = { ...(App.profile || {}), ...updates };
       bindProfile(cred.user.uid);
       toast("Registrasi Tahap 1 Berhasil");
       navigate("#/register/hospital/2");
@@ -370,38 +411,70 @@ function renderHospStep1(body) {
 
 function renderHospStep2(body) {
   if (!App.user) return navigate("#/login");
+  const p = App.profile || {};
+  const d = loadFormDraft("reg-hospital-2");
+  const v = k => esc(d[k] != null ? d[k] : (p[k] || ""));
+  const cityVal = d.addressCity != null
+    ? esc(d.addressCity)
+    : esc(p.addressCity && p.addressCity !== "Kota belum diatur" ? p.addressCity : "");
   body.innerHTML = `
     <h2 class="form-title">Alamat Rumah Sakit</h2>
     <form id="h2" class="form">
       <div class="grid2">
         <label class="field"><span>Provinsi</span>
-          <input class="input" id="a-province" list="dl-provinces" placeholder="contoh: Jawa Barat" required></label>
+          <input class="input" id="a-province" list="dl-provinces" value="${v("addressProvince")}" placeholder="contoh: Jawa Barat" required></label>
         <label class="field"><span>Kota / Kabupaten</span>
-          <input class="input" id="a-city" list="dl-cities" placeholder="contoh: Bandung" required></label>
+          <input class="input" id="a-city" list="dl-reg-cities" value="${cityVal}" placeholder="contoh: Bandung" required></label>
         <label class="field"><span>Kecamatan</span>
-          <input class="input" id="a-district" placeholder="contoh: Kec. Sumur Bandung" required></label>
+          <input class="input" id="a-district" list="dl-reg-districts" value="${v("addressDistrict")}" placeholder="contoh: Kec. Sumur Bandung" required></label>
         <label class="field"><span>Kelurahan / Desa</span>
-          <input class="input" id="a-village" placeholder="contoh: Kel. Babakan Ciamis"></label>
+          <input class="input" id="a-village" list="dl-reg-villages" value="${v("addressVillage")}" placeholder="contoh: Kel. Babakan Ciamis"></label>
         <label class="field"><span>Jalan &amp; No.</span>
-          <input class="input" id="a-street" placeholder="contoh: Jl. Sinkawu No. 6" required></label>
+          <input class="input" id="a-street" value="${v("addressStreet")}" placeholder="contoh: Jl. Sinkawu No. 6" required></label>
         <div class="grid2">
-          <label class="field"><span>RT</span><input class="input" id="a-rt" placeholder="001"></label>
-          <label class="field"><span>RW</span><input class="input" id="a-rw" placeholder="002"></label>
+          <label class="field"><span>RT</span><input class="input" id="a-rt" value="${v("addressRt")}" placeholder="001"></label>
+          <label class="field"><span>RW</span><input class="input" id="a-rw" value="${v("addressRw")}" placeholder="002"></label>
         </div>
-        <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" inputmode="numeric" pattern="[0-9]{5}" placeholder="contoh: 40151" required></label>
+        <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" value="${v("addressPostal")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="contoh: 40151" required></label>
       </div>
       <button class="btn btn-primary btn-block" type="submit">Simpan Alamat & Lanjut</button>
     </form>`;
+
+  ["#a-province", "#a-city", "#a-district", "#a-village"].forEach(sel => {
+    bindCleanInput(body.querySelector(sel), cleanRegionName);
+  });
+  bindRegionCascade(body);
+  const hospAddrFields = {
+    addressProvince: "#a-province", addressCity: "#a-city", addressDistrict: "#a-district",
+    addressVillage: "#a-village", addressStreet: "#a-street", addressRt: "#a-rt",
+    addressRw: "#a-rw", addressPostal: "#a-postal",
+  };
+  body.querySelector("#h2").addEventListener("input", () => {
+    const data = {};
+    Object.entries(hospAddrFields).forEach(([k, sel]) => { data[k] = body.querySelector(sel).value; });
+    saveFormDraft("reg-hospital-2", data);
+  });
+
   body.querySelector("#h2").onsubmit = async (e) => {
     e.preventDefault();
     const g = id => body.querySelector(id).value.trim();
+    const regionError = validateRegionSelection({
+      province: g("#a-province"), city: g("#a-city"),
+      district: g("#a-district"), village: g("#a-village"),
+    });
+    if (regionError) return toast(regionError, "error");
     try {
-      await db.ref("Users/" + App.user.uid).update({
-        addressProvince: g("#a-province"), addressCity: g("#a-city"),
-        addressDistrict: g("#a-district"), addressVillage: g("#a-village"),
+      const updates = {
+        addressProvince: cleanRegionName(g("#a-province")),
+        addressCity: cleanRegionName(g("#a-city")),
+        addressDistrict: cleanRegionName(g("#a-district")),
+        addressVillage: cleanRegionName(g("#a-village")),
         addressStreet: g("#a-street"), addressRt: g("#a-rt"), addressRw: g("#a-rw"),
         addressPostal: g("#a-postal"),
-      });
+      };
+      await db.ref("Users/" + App.user.uid).update(updates);
+      App.profile = { ...(App.profile || {}), ...updates };
+      clearFormDraft("reg-hospital-2");
       navigate("#/register/hospital/3");
     } catch (err) { toast("Gagal: " + err.message, "error"); }
   };
@@ -420,9 +493,10 @@ function renderHospStep3(body) {
         <div class="photo-preview" id="license-preview"></div>
       </label>
       <h3 class="form-sub">Rata-rata pemakaian per hari (kantong) — boleh 0</h3>
+      <p class="muted small">Kosongkan bila tidak ada pemakaian rutin golongan tersebut (dianggap 0).</p>
       <div class="grid4">
         ${BLOOD_TYPES.map(b => `
-          <label class="field"><span>${b}</span><input class="input avg" data-b="${b}" type="number" min="0" max="50" value="0" required></label>`).join("")}
+          <label class="field"><span>${b}</span><input class="input avg" data-b="${b}" type="number" min="0" max="50" placeholder="0"></label>`).join("")}
       </div>
       <button class="btn btn-primary btn-block" type="submit">Selesaikan Pendaftaran</button>
     </form>`;
@@ -451,6 +525,7 @@ function renderHospStep3(body) {
       if (file) photos.licensePhotoBase64 = await fileToScaledBase64(file);
       await db.ref("Users/" + App.user.uid).update(updates);
       if (Object.keys(photos).length) await db.ref("PrivateUsers/" + App.user.uid).update(photos);
+      App.profile = { ...(App.profile || {}), ...updates };
       toast("Registrasi RS Selesai! Menunggu verifikasi KYC.", "success");
       navigate("#/hospital", true);
     } catch (err) { toast("Gagal: " + err.message, "error"); }

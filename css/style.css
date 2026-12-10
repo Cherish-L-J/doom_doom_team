@@ -307,13 +307,22 @@ textarea.input { resize: vertical; }
 .kyc-map-preview:hover { text-decoration: none; filter: brightness(.97); }
 
 /* ---------------------------------------------------------------- Hospital */
-.stock-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 14px; }
+.stock-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 14px; width: 100%; }
 @media (min-width: 560px) { .stock-grid { grid-template-columns: 1fr 1fr; } }
 .stock-item {
   display: flex; flex-direction: column; gap: 8px;
   background: #f8f9fb; border-radius: 12px; padding: 12px;
   min-width: 0;
 }
+.stock-label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.stock-range { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.stock-limit { font-size: .7rem; color: var(--ink-soft); white-space: nowrap; }
+.stock-limit b { color: var(--ink); font-size: .76rem; }
+.stock-body { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.stock-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.stock-need small { font-size: .66rem; color: var(--ink-soft); }
+.switch input:disabled + i { opacity: .5; }
+.switch input:disabled ~ small { opacity: .7; }
 .stock-item .stock-val { width: 74px; padding: 8px; text-align: center; }
 .switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .switch input { display: none; }
@@ -333,8 +342,16 @@ textarea.input { resize: vertical; }
 }
 .stepper-input .input { text-align: center; font-size: 1.1rem; font-weight: 800; }
 .blood-select { display: flex; flex-wrap: wrap; gap: 8px; }
-.blood-select .blood-pill.big { cursor: pointer; border: 2px solid transparent; background: #f1f2f6; color: var(--ink); }
-.blood-select .blood-pill.sel { background: var(--primary); color: #fff; }
+.blood-select .blood-pill.big { cursor: pointer; border: 2px solid var(--line); background: #eef1f6; color: var(--ink); }
+.blood-select .blood-pill.big:hover { background: #e3e7ee; }
+.blood-select .blood-pill.sel { background: var(--primary); border-color: var(--primary); color: #fff; }
+.blood-select .blood-pill.disabled,
+.blood-select .blood-pill:disabled {
+  cursor: not-allowed; opacity: .55; background: #e7e9ee; color: var(--ink-soft);
+  border-style: dashed; text-decoration: line-through;
+}
+.blood-select .blood-pill.disabled:hover,
+.blood-select .blood-pill:disabled:hover { background: #e7e9ee; }
 .urgency-select { display: flex; flex-direction: column; gap: 8px; }
 .urg-btn {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
@@ -483,6 +500,11 @@ textarea.input { resize: vertical; }
 .pw-rules li.ok::before { content: "✓ "; }
 [data-pwmsg] { display: block; min-height: 1em; }
 [data-pwmsg]:empty { display: none; }
+.pw-match { font-weight: 600; }
+.pw-match.ok { color: var(--ok); }
+.pw-match.err { color: var(--urgent); }
+.time-input { cursor: pointer; }
+.time-input::-webkit-calendar-picker-indicator { cursor: pointer; }
 
 /* Phone dengan kode negara */
 .phone-wrap { display: flex; gap: 8px; }
@@ -528,6 +550,28 @@ textarea.input { resize: vertical; }
 .stock-tag.ok { background: var(--ok-soft); color: var(--ok); }
 .stock-item.warn-low { outline: 2px solid var(--amber); }
 .stock-item.warn-high { outline: 2px solid var(--urgent); }
+.stock-body { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; }
+.stock-stepper { display: flex; align-items: center; gap: 6px; }
+.stock-step {
+  width: 34px; height: 34px; border-radius: 10px; border: 1.5px solid var(--line);
+  background: var(--card); color: var(--ink); font-size: 1.05rem; font-weight: 800;
+  cursor: pointer; line-height: 1;
+}
+.stock-step:hover { border-color: var(--primary); color: var(--primary); }
+.stock-item .input.sm { width: 66px; padding: 6px 4px; text-align: center; }
+.stock-need small { white-space: nowrap; color: var(--ink-soft); font-size: .68rem; }
+.stock-save-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.stock-save-row .muted { flex: 1; min-width: 180px; }
+.advisory-line { padding: 10px 12px; border-radius: 10px; font-size: .8rem; line-height: 1.45; margin: 10px 0; }
+.advisory-line.danger { background: var(--primary-soft); color: var(--urgent); }
+.advisory-line.warn { background: var(--amber-soft); color: var(--amber); }
+.advisory-line.ok { background: var(--ok-soft); color: var(--ok); }
+.advisory-line.info { background: var(--info-soft); color: var(--info); }
+@media (max-width: 420px) {
+  .stock-item { flex-wrap: wrap; }
+  .stock-body { align-items: stretch; width: 100%; }
+  .stock-count { justify-content: space-between; }
+}
 
 /* Chat: tombol mulai chat & tools pesan */
 .chat-item.as-btn {
@@ -1867,6 +1911,15 @@ html.dark .btn-ghost { border-color: var(--line); color: var(--ink); }
 html.dark .bottomnav-item { color: var(--ink-soft); }
 html.dark .switch i { background: #3a4354; }
 html.dark .switch input:checked + i { background: var(--ok); }
+html.dark .blood-select .blood-pill.big { background: #202633; color: var(--ink); border-color: var(--line); }
+html.dark .blood-select .blood-pill.big:hover { background: #2a3242; }
+html.dark .blood-select .blood-pill.sel { background: var(--primary); border-color: var(--primary); color: #fff; }
+html.dark .blood-select .blood-pill.disabled,
+html.dark .blood-select .blood-pill:disabled { background: #1b202a; color: #6f7a8c; border-color: #2c3342; }
+html.dark .stock-item { background: #202633; }
+html.dark .stock-limit b { color: var(--ink); }
+html.dark .pw-match.ok { color: var(--ok); }
+html.dark .pw-match.err { color: var(--urgent); }
 html.dark code { background: #262c38; color: var(--ink); }
 html.dark .modal-x { color: var(--ink-soft); }
 html.dark .auth-wrap { background: linear-gradient(160deg, #1a0f14 0%, var(--bg) 45%, #0d1724 100%); }
