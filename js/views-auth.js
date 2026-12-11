@@ -131,6 +131,8 @@ function renderDonorRegister(view, stepStr) {
 }
 
 function renderDonorStep1(body) {
+  const maxBirthDate = dateYearsAgo(18);
+  const defaultBirthDate = dateYearsAgo(18);
   body.innerHTML = `
     <h2 class="form-title">Data Diri Pendonor</h2>
     <form id="f1" class="form">
@@ -149,9 +151,11 @@ function renderDonorStep1(body) {
       <label class="field"><span>Golongan Darah</span>
         <select class="input" id="d-blood" required>${BLOOD_TYPES.map(b => `<option>${b}</option>`).join("")}</select></label>
       <label class="field"><span>Tempat Lahir (kota/kabupaten — bisa diketik)</span>
-        <input class="input" id="d-birthplace" list="dl-cities" placeholder="contoh: Bandung" required></label>
+        <input class="input" id="d-birthplace" list="dl-cities" placeholder="contoh: Bandung / Jakarta" required>
+        <small class="hint">Nama wilayah otomatis dirapikan, mis. Jakarta → DKI Jakarta</small></label>
       <label class="field"><span>Tanggal Lahir</span>
-        <input class="input" id="d-birthdate" type="date" required></label>
+        <input class="input" id="d-birthdate" type="date" value="${defaultBirthDate}" max="${maxBirthDate}" min="1900-01-01" required>
+        <small class="hint">Pendonor minimal berusia 18 tahun. Ketuk di mana saja pada kolom untuk membuka kalender.</small></label>
       <div class="grid2">
         <label class="field"><span>Tinggi (cm)</span>
           <input class="input" id="d-height" type="number" min="100" max="230" placeholder="contoh: 170" required></label>
@@ -165,6 +169,11 @@ function renderDonorStep1(body) {
   bindCountryCodeControls(body);
   bindCleanInput(body.querySelector("#d-name"), cleanDisplayName);
   bindCleanInput(body.querySelector("#d-phone"), sanitizePhoneTyping);
+  const birthPlaceInput = body.querySelector("#d-birthplace");
+  birthPlaceInput.addEventListener("blur", () => {
+    birthPlaceInput.value = normalizeBirthPlace(birthPlaceInput.value);
+  });
+  bindDatePicker(body.querySelector("#d-birthdate"));
 
   body.querySelector("#f1").onsubmit = async (e) => {
     e.preventDefault();
@@ -176,15 +185,18 @@ function renderDonorStep1(body) {
     if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid (8–13 digit)", "error");
     const phone = cc + localPhone;
     if (!pwCtl.valid()) return toast("Password belum valid atau konfirmasi belum sama", "error");
+    const birthDateInput = body.querySelector("#d-birthdate").value;
+    if (!birthDateInput) return toast("Tanggal lahir wajib diisi", "error");
+    if (birthDateInput > maxBirthDate) return toast("Pendonor minimal berusia 18 tahun", "error");
     try {
       if (await isPhoneTaken(phone)) return toast("Nomor telepon sudah terdaftar", "error");
       const cred = await auth.createUserWithEmailAndPassword(email, body.querySelector("#d-pass").value);
       App.user = cred.user;
-      const birthDate = dateInputToDmy(body.querySelector("#d-birthdate").value);
+      const birthDate = dateInputToDmy(birthDateInput);
       const updates = {
         name: cleanDisplayName(g("#d-name")), email, phone, role: "DONOR",
         bloodType: g("#d-blood"), height: g("#d-height"), weight: g("#d-weight"),
-        birthPlace: cleanRegionName(g("#d-birthplace")), birthDate,
+        birthPlace: normalizeBirthPlace(g("#d-birthplace")), birthDate,
         isVerified: "false", totalDonation: 0, lastDonationDate: "-",
         addressCity: "Kota belum diatur",
       };
@@ -296,11 +308,13 @@ function renderDonorStep3(body) {
         <div class="photo-preview" id="selfie-preview"></div>
       </label>
       <label class="field"><span>Tanggal donor terakhir</span>
-        <input class="input" id="s-last" type="date">
+        <input class="input" id="s-last" type="date" max="${dateYearsAgo(0)}">
         <small class="hint">Kosongkan bila belum pernah mendonor</small>
       </label>
       <button class="btn btn-primary btn-block" type="submit">Selesaikan Pendaftaran</button>
     </form>`;
+
+  bindDatePicker(body.querySelector("#s-last"));
 
   body.querySelector("#s-selfie").onchange = (e) => {
     const f = e.target.files[0];

@@ -525,6 +525,8 @@ textarea.input { resize: vertical; }
 .pw-match.err { color: var(--urgent); }
 .time-input { cursor: pointer; }
 .time-input::-webkit-calendar-picker-indicator { cursor: pointer; }
+.date-input { cursor: pointer; }
+.date-input::-webkit-calendar-picker-indicator { cursor: pointer; }
 
 /* Phone dengan kode negara */
 .phone-wrap { display: flex; gap: 8px; align-items: stretch; }

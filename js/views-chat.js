@@ -7,6 +7,30 @@ const MAX_MEDIA_BYTES = 2 * 1024 * 1024; // batas aman untuk Firebase Realtime D
 // menampilkan keadaan kosong sesaat sebelum snapshot Firebase tiba.
 let chatListCache = { uid: null, html: "", at: 0 };
 
+// Chat pendonor hanya tersedia setelah KYC disetujui admin.
+function donorChatGateReason(profile) {
+  if (!profile || profile.role !== "DONOR") return "";
+  const kyc = kycStateOf(profile);
+  if (kyc === "VERIFIED") return "";
+  return kyc === "REJECTED"
+    ? "Verifikasi KYC akun pendonor Anda ditolak. Percakapan dibuka kembali setelah dokumen diperbaiki dan disetujui admin."
+    : "Percakapan hanya tersedia untuk pendonor yang sudah terverifikasi KYC. Selesaikan verifikasi terlebih dahulu.";
+}
+
+function renderChatKycGate(view, reason) {
+  const page = renderShell(view);
+  page.innerHTML = `
+    <div class="card"><div class="card-inner center">
+      <h3>Chat Terkunci</h3>
+      <p class="muted">${esc(reason)}</p>
+      <div class="banner warn small">Chat dimulai dari tombol pada siaran darurat atau hasil pemindaian peta/radar setelah akun terverifikasi.</div>
+      <div class="action-row" style="justify-content:center">
+        <a class="btn btn-outline" href="#/home">Kembali</a>
+        <a class="btn btn-primary" href="#/verify">Verifikasi KYC</a>
+      </div>
+    </div></div>`;
+}
+
 function fmtDuration(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
   const m = Math.floor(s / 60);
@@ -80,6 +104,8 @@ function waveformHeights(seedStr, count = 20) {
 
 // ---------------------------------------------------------------- DAFTAR CHAT
 registerRoute("chat", (view, params) => {
+  const chatGate = donorChatGateReason(App.profile);
+  if (chatGate) return renderChatKycGate(view, chatGate);
   if (params[0]) return renderChatRoom(view, params[0]);
   const page = renderShell(view);
   const uid = App.user.uid;
@@ -92,6 +118,8 @@ registerRoute("chat", (view, params) => {
       </div>
       ${role === "HOSPITAL"
         ? `<span class="badge badge-low" title="Chat RS dimulai dari siaran darurat, pengajuan pendonor, atau hasil pemindaian">🩸 Hubungi pendonor via siaran/radar</span>`
+        : role === "DONOR"
+        ? `<span class="badge badge-low" title="Chat pendonor dimulai dari siaran darurat atau hasil pemindaian peta/radar">🩸 Chat via siaran/peta</span>`
         : `<button class="btn btn-sm btn-primary" id="chat-new">+ Mulai Chat</button>`}
     </div>
     <div id="chat-list" class="feed"></div>`;
@@ -142,6 +170,8 @@ registerRoute("chat", (view, params) => {
     listHost.innerHTML = items.length ? items.map(x => x.html).join("")
       : `<div class="empty">Belum ada percakapan. ${role === "HOSPITAL"
         ? "Mulai chat dari siaran darurat, pengajuan pendonor, atau hasil pemindaian radar."
+        : role === "DONOR"
+        ? "Chat dimulai dari tombol pada siaran darurat atau hasil pemindaian peta/radar."
         : "Tekan <b>+ Mulai Chat</b> untuk memulai percakapan baru."}</div>`;
 
     // Simpan cache dasar segera, lalu perbarui lagi setelah preview terdekripsi.
@@ -292,6 +322,8 @@ registerRoute("chat", (view, params) => {
 
 // ---------------------------------------------------------------- RUANG CHAT
 function renderChatRoom(view, roomIdParam) {
+  const chatGate = donorChatGateReason(App.profile);
+  if (chatGate) return renderChatKycGate(view, chatGate);
   const page = renderShell(view, { pageClass: "page-chat" });
   const uid = App.user.uid;
   const roomId = roomIdParam;
@@ -1288,13 +1320,23 @@ registerRoute("chatroom", (view, params) => renderChatRoom(view, params[0]));
 function mountRadarMap(page, opts = {}) {
   const role = opts.role || (App.profile && App.profile.role) || "DONOR";
   const isHospital = role === "HOSPITAL";
-  const fallbackRestricted = isHospital && !isVerifiedAccount(App.profile)
-    ? "Akun rumah sakit Anda belum terverifikasi KYC. Pemindaian radar pendonor baru aktif setelah disetujui admin."
+  const isDonor = role === "DONOR";
+  const fallbackRestricted = !isVerifiedAccount(App.profile)
+    ? (isHospital
+      ? "Akun rumah sakit Anda belum terverifikasi KYC. Pemindaian radar pendonor baru aktif setelah disetujui admin."
+      : isDonor
+      ? "Akun pendonor Anda belum terverifikasi KYC. Pemindaian peta/radar baru aktif setelah disetujui admin."
+      : "")
     : "";
   const restrictedReason = opts.restrictedReason || fallbackRestricted;
   const restricted = !!restrictedReason;
-  const scanLabel = isHospital ? "📡 Pindai Pendonor Sekitar" : "📡 Pindai RS & Pendonor Sekitar";
-  const defaultBlood = (role === "DONOR" && App.profile && App.profile.bloodType) ? App.profile.bloodType : "A+";
+  const donorBlood = (isDonor && App.profile && BLOOD_TYPES.includes(App.profile.bloodType)) ? App.profile.bloodType : "";
+  const scanLabel = isHospital
+    ? "📡 Pindai Pendonor Sekitar"
+    : isDonor
+    ? "📡 Pindai RS yang Relevan"
+    : "📡 Pindai RS & Pendonor Sekitar";
+  const defaultBlood = isDonor ? (donorBlood || "A+") : "A+";
   let selectedBlood = defaultBlood;
   const rsLat = App.profile ? Number(App.profile.lat) : NaN;
   const rsLng = App.profile ? Number(App.profile.lng) : NaN;
@@ -1329,7 +1371,7 @@ function mountRadarMap(page, opts = {}) {
       <div class="map-main">
         <div class="map-stage">
           <div id="map" class="map-box tall"></div>
-          <div class="radar-status-pill" id="radar-status-pill" hidden>${isHospital ? "📡 Memindai pendonor sekitar…" : "📡 Memindai RS &amp; pendonor sekitar…"}</div>
+          <div class="radar-status-pill" id="radar-status-pill" hidden>${isHospital ? "📡 Memindai pendonor sekitar…" : isDonor ? "📡 Memindai RS yang relevan…" : "📡 Memindai RS &amp; pendonor sekitar…"}</div>
         </div>
         <div id="map-side"></div>
       </div>
@@ -1338,17 +1380,26 @@ function mountRadarMap(page, opts = {}) {
         <div class="card map-control-card">
           <div class="card-inner">
             <div class="map-ctrl-head">
-              <strong>Filter Golongan Darah</strong>
-              <small class="muted">${isHospital ? "Pilih golongan darah pendonor yang ingin dipindai" : "Pilih golongan darah target pemindaian"}</small>
+              <strong>${isDonor ? "Golongan Darah Anda" : "Filter Golongan Darah"}</strong>
+              <small class="muted">${isHospital
+                ? "Pilih golongan darah pendonor yang ingin dipindai"
+                : isDonor
+                ? "Pemindaian otomatis memakai golongan darah akun Anda"
+                : "Pilih golongan darah target pemindaian"}</small>
             </div>
             ${restricted ? `<div class="banner warn small" id="radar-restricted-note">
               🔒 ${esc(restrictedReason)}
               <a href="#/verify">Verifikasi KYC</a>
             </div>` : ""}
-            <div class="blood-filter-grid" id="radar-blood-filter">
-              ${BLOOD_TYPES.map(b => `<button type="button" class="blood-chip ${b === selectedBlood ? "active" : ""}" data-b="${b}">${b}</button>`).join("")}
-            </div>
-            <button type="button" class="btn btn-primary btn-block btn-lg" id="mc-radar-scan" ${restricted ? 'aria-disabled="true"' : ""}>${restricted ? "🔒 Pindai Pendonor (Butuh KYC)" : scanLabel}</button>
+            ${isDonor
+              ? `<div class="banner info small">
+                  <span class="blood-pill sm ${String(donorBlood || "").replace("+", "pos").replace("-", "neg")}">${esc(donorBlood || "-")}</span>
+                  Menampilkan RS yang membutuhkan golongan darah yang kompatibel dengan darah Anda atau memiliki siaran darurat aktif.
+                </div>`
+              : `<div class="blood-filter-grid" id="radar-blood-filter">
+                  ${BLOOD_TYPES.map(b => `<button type="button" class="blood-chip ${b === selectedBlood ? "active" : ""}" data-b="${b}">${b}</button>`).join("")}
+                </div>`}
+            <button type="button" class="btn btn-primary btn-block btn-lg" id="mc-radar-scan" ${restricted ? 'aria-disabled="true"' : ""}>${restricted ? (isDonor ? "🔒 Pindai Peta (Butuh KYC)" : "🔒 Pindai Pendonor (Butuh KYC)") : scanLabel}</button>
             ${role === "DONOR" ? `
               <div class="map-donor-extras">
                 <label class="switch mc-track"><input type="checkbox" id="mc-live"><i></i><small>Ikuti lokasi real-time</small></label>
@@ -1379,8 +1430,8 @@ function mountRadarMap(page, opts = {}) {
   function promptRadarRestricted() {
     modal({
       title: "Pemindaian Radar Terkunci",
-      body: `<p class="muted">${esc(restrictedReason || "Akun rumah sakit Anda belum terverifikasi KYC.")}</p>
-        <div class="banner warn small">Pemindaian pendonor sekitar baru aktif setelah admin menyetujui verifikasi KYC rumah sakit.</div>`,
+      body: `<p class="muted">${esc(restrictedReason || "Akun Anda belum terverifikasi KYC.")}</p>
+        <div class="banner warn small">Pemindaian peta/radar aktif kembali setelah admin menyetujui verifikasi KYC.</div>`,
       actions: [
         { label: "Tutup", value: null },
         { label: "Buka Status Verifikasi", primary: true, onClick: (close) => { close(); navigate("#/verify"); } },
@@ -1519,6 +1570,19 @@ function mountRadarMap(page, opts = {}) {
 
   async function renderDataOnMap(root, showSummary = true) {
     if (disposed) return;
+    if (isDonor && restricted) {
+      markerLayer.clearLayers();
+      const resEl = page.querySelector("#radar-results");
+      if (resEl) resEl.innerHTML = `
+        <div class="card"><div class="card-inner center">
+          <h3>Pemindaian Terkunci</h3>
+          <p class="muted">${esc(restrictedReason)}</p>
+          <div class="action-row" style="justify-content:center">
+            <a class="btn btn-primary" href="#/verify">Verifikasi KYC</a>
+          </div>
+        </div></div>`;
+      return;
+    }
     lastRoot = root || {};
     const users = root.Users || {};
     const donors = root.available_donors || {};
@@ -1562,7 +1626,27 @@ function mountRadarMap(page, opts = {}) {
       // lalu kebutuhan stok rutin / status "butuh donor" / stok di bawah minimum.
       let relevance = "unknown";
       let relevanceLabel = `Belum ada data ${selectedBlood}`;
-      if (emergencySet.has(selectedBlood)) {
+      if (isDonor) {
+        // Pendonor tidak memilih golongan darah: tampilkan RS yang membutuhkan
+        // golongan yang kompatibel dengan darahnya atau punya siaran darurat.
+        const compatibleNeeds = [...needSet].filter(t => BloodCompatibility.canDonateTo(donorBlood, t));
+        if (emergencySet.size > 0) {
+          relevance = "urgent";
+          relevanceLabel = "Siaran darurat aktif";
+        } else if (compatibleNeeds.length) {
+          relevance = "need";
+          relevanceLabel = `Butuh ${compatibleNeeds.join(", ")}`;
+        } else if (stockFlag) {
+          relevance = "need";
+          relevanceLabel = `Stok ${selectedBlood} perlu donor`;
+        } else if (lowStock) {
+          relevance = "need";
+          relevanceLabel = `Stok ${selectedBlood} di bawah minimum`;
+        } else if (hasStockInfo) {
+          relevance = "available";
+          relevanceLabel = `Stok ${selectedBlood} tercatat`;
+        }
+      } else if (emergencySet.has(selectedBlood)) {
         relevance = "urgent";
         relevanceLabel = `Siaran darurat ${selectedBlood}`;
       } else if (needSet.has(selectedBlood)) {
@@ -1615,7 +1699,9 @@ function mountRadarMap(page, opts = {}) {
     const relevantHosp = candidateHosp.filter(h => h.isRelevant);
     const hasAnyRelevanceData = candidateHosp.some(h => h.hasStockInfo || h.needSet.size || h.emergencySet.size);
     const hospitalFiltered = hasAnyRelevanceData && relevantHosp.length > 0;
-    const displayedHosp = (hospitalFiltered ? relevantHosp : candidateHosp).slice();
+    // Pendonor hanya melihat RS yang benar-benar relevan dengan darahnya atau
+    // yang memiliki siaran darurat aktif. RS/Admin memakai fallback informatif.
+    const displayedHosp = (isDonor || hospitalFiltered ? relevantHosp : candidateHosp).slice();
     const rank = { urgent: 0, need: 1, available: 2, unknown: 3 };
     displayedHosp.sort((a, b) =>
       (rank[a.relevance] - rank[b.relevance]) || (a.distKm - b.distKm)
@@ -1661,6 +1747,10 @@ function mountRadarMap(page, opts = {}) {
     if (showSummary) {
       const hospitalNote = isHospital
         ? `Posisi RS Anda menjadi titik acuan peta. Menampilkan ${foundDonors.length} pendonor layak bergolongan ${selectedBlood} di sekitar lokasi RS.`
+        : isDonor
+        ? (displayedHosp.length
+          ? `Menampilkan ${displayedHosp.length} RS yang membutuhkan golongan darah kompatibel dengan ${selectedBlood} atau memiliki siaran darurat aktif.`
+          : `Belum ada RS yang membutuhkan golongan darah kompatibel dengan ${selectedBlood} atau sedang memiliki siaran darurat aktif.`)
         : hospitalFiltered
         ? `Menampilkan ${displayedHosp.length} RS yang relevan dengan kebutuhan/stok ${selectedBlood}.`
         : hasAnyRelevanceData
@@ -1676,6 +1766,8 @@ function mountRadarMap(page, opts = {}) {
                 <h4>📡 Hasil Pemindaian (${esc(selectedBlood)})</h4>
                 <small class="muted">${isHospital
                   ? "Hanya pendonor layak dengan golongan darah yang dipilih yang ditampilkan."
+                  : isDonor
+                  ? "Hanya RS yang relevan dengan golongan darah Anda atau siaran darurat aktif yang ditampilkan."
                   : "Pendonor cocok persis diurutkan lebih dulu, lalu donor kompatibel."}</small>
               </div>
               <div class="radar-sum-counts">
@@ -1686,7 +1778,7 @@ function mountRadarMap(page, opts = {}) {
               </div>
             </div>
 
-            <div class="radar-relevance-note ${isHospital || hospitalFiltered ? "ok" : "warn"}">${esc(hospitalNote)}</div>
+            <div class="radar-relevance-note ${isHospital || hospitalFiltered || (isDonor && displayedHosp.length) ? "ok" : "warn"}">${esc(hospitalNote)}</div>
 
             ${isHospital
               ? `<h4 class="form-sub">🏥 Posisi Rumah Sakit (titik acuan)</h4>
@@ -1715,7 +1807,9 @@ function mountRadarMap(page, opts = {}) {
                          </div>
                        </div>`;
                      }).join("")}
-                   </div>` : `<p class="muted small">Belum ada rumah sakit dengan koordinat lokasi.</p>`}`}
+                   </div>` : `<p class="muted small">${isDonor
+                      ? "Belum ada RS yang membutuhkan golongan darah kompatibel dengan darah Anda atau memiliki siaran darurat aktif."
+                      : "Belum ada rumah sakit dengan koordinat lokasi."}</p>`}`}
 
             <h4 class="form-sub">Pendonor Layak ${esc(selectedBlood)} (${foundDonors.length})</h4>
             <p class="muted small radar-donor-rule">
@@ -1921,10 +2015,14 @@ registerRoute("map", (view, params, query) => {
   const page = renderShell(view, { pageClass: "page-map" });
   const role = App.profile.role;
   const kyc = kycStateOf(App.profile);
-  const restrictedReason = role === "HOSPITAL" && kyc !== "VERIFIED"
+  const restrictedReason = (role === "HOSPITAL" || role === "DONOR") && kyc !== "VERIFIED"
     ? (kyc === "REJECTED"
-      ? "Verifikasi KYC rumah sakit Anda ditolak. Pemindaian radar pendonor dikunci sampai dokumen diperbaiki dan disetujui admin."
-      : "Akun rumah sakit Anda masih menunggu verifikasi KYC. Pemindaian radar pendonor baru aktif setelah disetujui admin.")
+      ? (role === "HOSPITAL"
+        ? "Verifikasi KYC rumah sakit Anda ditolak. Pemindaian radar pendonor dikunci sampai dokumen diperbaiki dan disetujui admin."
+        : "Verifikasi KYC pendonor Anda ditolak. Pemindaian peta/radar dikunci sampai dokumen diperbaiki dan disetujui admin.")
+      : (role === "HOSPITAL"
+        ? "Akun rumah sakit Anda masih menunggu verifikasi KYC. Pemindaian radar pendonor baru aktif setelah disetujui admin."
+        : "Akun pendonor Anda masih menunggu verifikasi KYC. Pemindaian peta/radar baru aktif setelah disetujui admin."))
     : "";
   mountRadarMap(page, {
     role,
