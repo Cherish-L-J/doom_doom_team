@@ -83,7 +83,7 @@ const DonorEligibility = (() => {
       const reason = user.offlineDeferralReason
         ? `${user.offlineDeferralReason}. Dapat mencoba kembali setelah ${until}.`
         : `Belum lolos pemeriksaan fisik RS. Dapat mencoba kembali setelah ${until}.`;
-      return { eligible: false, badge: "Tidak layak", reason };
+      return { eligible: false, badge: "Tidak Layak", reason };
     }
 
     // 2. Jeda minimal 2 bulan + 1 hari sejak donor terakhir
@@ -96,7 +96,7 @@ const DonorEligibility = (() => {
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       if (today < minNext) {
         return {
-          eligible: false, badge: "Tidak layak",
+          eligible: false, badge: "Tidak Layak",
           reason: `Jeda minimal 2 bulan sejak donor terakhir (${user.lastDonationDate}) belum terpenuhi. Baru layak donor mulai ${fmtDate(minNext.getTime())}.`
         };
       }
@@ -105,25 +105,25 @@ const DonorEligibility = (() => {
     // 3. Berat minimal 45 kg
     const weightKg = parseNumeric(user.weight);
     if (weightKg > 0 && weightKg < 45) {
-      return { eligible: false, badge: "Tidak layak", reason: `Berat badan Anda (${weightKg} kg) di bawah batas minimal donor darah (45 kg).` };
+      return { eligible: false, badge: "Tidak Layak", reason: `Berat badan Anda (${weightKg} kg) di bawah batas minimal donor darah (45 kg).` };
     }
 
     // 4. Tinggi minimal 145 cm & IMT >= 17
     const heightCm = parseNumeric(user.height);
     if (heightCm > 0 && heightCm < 145) {
-      return { eligible: false, badge: "Tidak layak", reason: `Tinggi badan Anda (${heightCm} cm) di bawah batas minimal donor darah (145 cm).` };
+      return { eligible: false, badge: "Tidak Layak", reason: `Tinggi badan Anda (${heightCm} cm) di bawah batas minimal donor darah (145 cm).` };
     }
     if (weightKg > 0 && heightCm >= 145) {
       const bmi = weightKg / Math.pow(heightCm / 100, 2);
       if (bmi < 17) {
-        return { eligible: false, badge: "Tidak layak", reason: `Indeks Massa Tubuh (IMT ${bmi.toFixed(1)}) terlalu rendah untuk keamanan volume pengambilan darah.` };
+        return { eligible: false, badge: "Tidak Layak", reason: `Indeks Massa Tubuh (IMT ${bmi.toFixed(1)}) terlalu rendah untuk keamanan volume pengambilan darah.` };
       }
     }
 
     // 5. Usia 17–60 tahun
     const age = extractAge(user, now);
     if (age > 0 && (age < 17 || age > 60)) {
-      return { eligible: false, badge: "Tidak layak", reason: `Usia pendonor (${age} tahun) berada di luar rentang syarat medis (17–60 tahun).` };
+      return { eligible: false, badge: "Tidak Layak", reason: `Usia pendonor (${age} tahun) berada di luar rentang syarat medis (17–60 tahun).` };
     }
 
     // 6. Maksimal 5x donor dalam 365 hari terakhir (hanya donor yang berhasil)
@@ -137,14 +137,14 @@ const DonorEligibility = (() => {
       if (h.timestamp >= oneYearAgo) countLastYear++;
     }
     if (countLastYear >= 5) {
-      return { eligible: false, badge: "Tidak layak", reason: "Anda telah mencapai batas maksimal 5 kali donor darah dalam 12 bulan terakhir." };
+      return { eligible: false, badge: "Tidak Layak", reason: "Anda telah mencapai batas maksimal 5 kali donor darah dalam 12 bulan terakhir." };
     }
 
     // 7. Verifikasi akun (pending / ditolak tidak boleh donor)
     const verif = String(user.isVerified || "").toLowerCase();
     if (verif === "false" || verif === "rejected") {
       return {
-        eligible: false, badge: "Tidak layak",
+        eligible: false, badge: "Tidak Layak",
         reason: verif === "rejected"
           ? "Verifikasi KYC akun Anda ditolak. Silakan perbaiki data dan ajukan verifikasi ulang."
           : "Akun pendonor Anda belum terverifikasi."
@@ -218,10 +218,18 @@ function phoneDigits(value) {
 }
 // Bagian nomor lokal (tanpa kode negara / awalan 0) agar bisa divalidasi
 // dan digabung kembali dengan kode negara pilihan pengguna.
-function phoneLocalPart(value) {
+// countryCode opsional: bila diberikan, hanya kode itu yang dipotong sehingga
+// memilih +1/+60 tidak salah membuang awalan "62" milik nomor lain.
+function phoneLocalPart(value, countryCode = "") {
   let d = phoneDigits(value);
-  if (d.startsWith("0")) d = d.replace(/^0+/, "");
-  else if (d.startsWith("62")) d = d.slice(2);
+  const cc = phoneDigits(countryCode);
+  if (d.startsWith("0")) {
+    d = d.replace(/^0+/, "");
+  } else if (cc && d.startsWith(cc) && d.length > cc.length + 6) {
+    d = d.slice(cc.length);
+  } else if (!cc && d.startsWith("62")) {
+    d = d.slice(2);
+  }
   return d;
 }
 
@@ -280,6 +288,15 @@ function timeToMinutes(value) {
   const h = +m[1], min = +m[2];
   if (h < 0 || h > 23 || min < 0 || min > 59) return null;
   return h * 60 + min;
+}
+// Normalisasi nilai jam ke format 24 jam "HH:MM". Nilai lama seperti "8:0"
+// ikut dirapikan agar tampilan profil & validasi konsisten.
+function normalizeTimeValue(value, fallback = "") {
+  const m = /^(\d{1,2}):(\d{1,2})(?::\d{1,2})?$/.exec(String(value || "").trim());
+  if (!m) return fallback;
+  const h = +m[1], min = +m[2];
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallback;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 function operatingHoursError(open, close) {
   const a = timeToMinutes(open);
@@ -508,22 +525,128 @@ const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semara
 
 // Kode negara yang umum dipakai. Nilai disimpan apa adanya (mis. "+62") agar
 // normalisasi nomor telepon kantor yang sudah ada tetap kompatibel.
+// Daftar ini dipakai oleh dropdown kustom: saat menu terbuka tampil nama negara
+// + kode, sedangkan tombol tertutup hanya menampilkan kodenya agar ringkas.
 const COUNTRY_CODES = [
-  ["+62", "🇮🇩 Indonesia (+62)"], ["+60", "🇲🇾 Malaysia (+60)"], ["+65", "🇸🇬 Singapura (+65)"],
-  ["+1", "🇺🇸/🇨🇦 Amerika/Kanada (+1)"], ["+81", "🇯🇵 Jepang (+81)"], ["+82", "🇰🇷 Korea Selatan (+82)"],
-  ["+86", "🇨🇳 Tiongkok (+86)"], ["+44", "🇬🇧 Inggris (+44)"], ["+61", "🇦🇺 Australia (+61)"],
-  ["+63", "🇵🇭 Filipina (+63)"], ["+66", "🇹🇭 Thailand (+66)"], ["+84", "🇻🇳 Vietnam (+84)"],
-  ["+91", "🇮🇳 India (+91)"], ["+92", "🇵🇰 Pakistan (+92)"], ["+880", "🇧🇩 Bangladesh (+880)"],
-  ["+94", "🇱🇰 Sri Lanka (+94)"], ["+971", "🇦🇪 UEA (+971)"], ["+966", "🇸🇦 Arab Saudi (+966)"],
-  ["+90", "🇹🇷 Turki (+90)"], ["+20", "🇪🇬 Mesir (+20)"], ["+27", "🇿🇦 Afrika Selatan (+27)"],
-  ["+31", "🇳🇱 Belanda (+31)"], ["+33", "🇫🇷 Prancis (+33)"], ["+34", "🇪🇸 Spanyol (+34)"],
-  ["+39", "🇮🇹 Italia (+39)"], ["+49", "🇩🇪 Jerman (+49)"], ["+7", "🇷🇺 Rusia (+7)"],
-  ["+55", "🇧🇷 Brasil (+55)"], ["+64", "🇳🇿 Selandia Baru (+64)"], ["+852", "🇭🇰 Hong Kong (+852)"],
-  ["+353", "🇮🇪 Irlandia (+353)"],
+  ["+62", "Indonesia (+62)"],
+  ["+60", "Malaysia (+60)"],
+  ["+65", "Singapura (+65)"],
+  ["+1", "Amerika Serikat / Kanada (+1)"],
+  ["+44", "Inggris (+44)"],
+  ["+61", "Australia (+61)"],
+  ["+81", "Jepang (+81)"],
+  ["+82", "Korea Selatan (+82)"],
+  ["+86", "Tiongkok (+86)"],
+  ["+852", "Hong Kong (+852)"],
+  ["+63", "Filipina (+63)"],
+  ["+66", "Thailand (+66)"],
+  ["+84", "Vietnam (+84)"],
+  ["+91", "India (+91)"],
+  ["+92", "Pakistan (+92)"],
+  ["+880", "Bangladesh (+880)"],
+  ["+94", "Sri Lanka (+94)"],
+  ["+971", "Uni Emirat Arab (+971)"],
+  ["+966", "Arab Saudi (+966)"],
+  ["+90", "Turki (+90)"],
+  ["+20", "Mesir (+20)"],
+  ["+27", "Afrika Selatan (+27)"],
+  ["+31", "Belanda (+31)"],
+  ["+33", "Prancis (+33)"],
+  ["+34", "Spanyol (+34)"],
+  ["+39", "Italia (+39)"],
+  ["+49", "Jerman (+49)"],
+  ["+7", "Rusia (+7)"],
+  ["+55", "Brasil (+55)"],
+  ["+64", "Selandia Baru (+64)"],
+  ["+353", "Irlandia (+353)"],
 ];
-function countryCodeOptionsHTML(selected) {
+
+function countryCodeLabel(code) {
+  const found = COUNTRY_CODES.find(([v]) => v === code);
+  return found ? found[1] : code;
+}
+
+// Dropdown kode negara kustom. <select> bawaan selalu menampilkan label opsi
+// terpilih saat tertutup; komponen ini memisahkan tombol ringkas (hanya kode)
+// dari daftar opsi lengkap (nama negara + kode).
+function countryCodeControlHTML(id, selected) {
   const cur = selected || "+62";
-  return COUNTRY_CODES.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
+  const pairs = COUNTRY_CODES.some(([v]) => v === cur) ? COUNTRY_CODES : [[cur, cur], ...COUNTRY_CODES];
+  return `
+    <div class="cc-select" data-cc-select>
+      <button type="button" class="input ccode cc-trigger" aria-haspopup="listbox" aria-expanded="false">
+        <span class="cc-current">${esc(cur)}</span><span class="cc-caret" aria-hidden="true">▾</span>
+      </button>
+      <input type="hidden" id="${esc(id)}" value="${esc(cur)}">
+      <div class="cc-menu" role="listbox" hidden>
+        ${pairs.map(([v, l]) => `
+          <button type="button" class="cc-option ${v === cur ? "selected" : ""}" role="option"
+            aria-selected="${v === cur ? "true" : "false"}" data-code="${esc(v)}">
+            <span>${esc(l)}</span>${v === cur ? '<b aria-hidden="true">✓</b>' : ""}
+          </button>`).join("")}
+      </div>
+    </div>`;
+}
+
+function bindCountryCodeControls(root) {
+  if (!root) return;
+  root.querySelectorAll("[data-cc-select]").forEach(wrap => {
+    const trigger = wrap.querySelector(".cc-trigger");
+    const menu = wrap.querySelector(".cc-menu");
+    const input = wrap.querySelector("input[type=hidden]");
+    const current = wrap.querySelector(".cc-current");
+    if (!trigger || !menu || !input || !current) return;
+
+    const close = () => {
+      menu.hidden = true;
+      wrap.classList.remove("open");
+      trigger.setAttribute("aria-expanded", "false");
+    };
+    const open = () => {
+      menu.hidden = false;
+      wrap.classList.add("open");
+      trigger.setAttribute("aria-expanded", "true");
+      const selected = menu.querySelector(".cc-option.selected") || menu.querySelector(".cc-option");
+      if (selected && selected.scrollIntoView) {
+        try { selected.scrollIntoView({ block: "nearest" }); } catch (e) {}
+      }
+    };
+
+    trigger.onclick = (e) => {
+      e.stopPropagation();
+      if (menu.hidden) open(); else close();
+    };
+    menu.onclick = (e) => e.stopPropagation();
+    menu.querySelectorAll("[data-code]").forEach(btn => {
+      btn.onclick = () => {
+        const code = btn.dataset.code || "";
+        input.value = code;
+        current.textContent = code;
+        menu.querySelectorAll("[data-code]").forEach(x => {
+          const on = x === btn;
+          x.classList.toggle("selected", on);
+          x.setAttribute("aria-selected", on ? "true" : "false");
+          const mark = x.querySelector("b");
+          if (mark) mark.remove();
+          if (on) {
+            const b = document.createElement("b");
+            b.setAttribute("aria-hidden", "true");
+            b.textContent = "✓";
+            x.appendChild(b);
+          }
+        });
+        close();
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+    });
+
+    const onDocClick = () => close();
+    document.addEventListener("click", onDocClick);
+    addRouteCleanup(() => document.removeEventListener("click", onDocClick));
+    trigger.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { close(); trigger.focus(); }
+    });
+  });
 }
 
 // Klik di mana pun pada input jam membuka pemilih waktu, bukan hanya ikon jam.

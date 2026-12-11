@@ -140,10 +140,10 @@ function renderDonorStep1(body) {
         <input class="input" id="d-email" type="email" placeholder="contoh: budi@email.com" required></label>
       <label class="field"><span>No. Telepon (WhatsApp aktif)</span>
         <div class="phone-wrap">
-          <select class="input ccode" id="d-cc">${countryCodeOptionsHTML("+62")}</select>
+          ${countryCodeControlHTML("d-cc", "+62")}
           <input class="input" id="d-phone" type="tel" placeholder="contoh: 812 3456 7890" required>
         </div>
-        <small class="hint">Kode negara otomatis — cukup ketik nomor tanpa awalan 0 / +62</small>
+        <small class="hint">Pilih kode negara, lalu ketik nomor tanpa awalan 0 / kode negara</small>
       </label>
       ${pwFieldHTML("d-pass", "contoh: Darah4Life!")}
       <label class="field"><span>Golongan Darah</span>
@@ -162,6 +162,7 @@ function renderDonorStep1(body) {
     </form>`;
 
   const pwCtl = bindPasswordPair(body, "d-pass");
+  bindCountryCodeControls(body);
   bindCleanInput(body.querySelector("#d-name"), cleanDisplayName);
   bindCleanInput(body.querySelector("#d-phone"), sanitizePhoneTyping);
 
@@ -170,7 +171,7 @@ function renderDonorStep1(body) {
     const g = id => body.querySelector(id).value.trim();
     const email = g("#d-email");
     const cc = body.querySelector("#d-cc").value;
-    const localPhone = phoneLocalPart(body.querySelector("#d-phone").value);
+    const localPhone = phoneLocalPart(body.querySelector("#d-phone").value, cc);
     if (!localPhone) return toast("Nomor telepon wajib diisi", "error");
     if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid (8–13 digit)", "error");
     const phone = cc + localPhone;
@@ -354,10 +355,10 @@ function renderHospStep1(body) {
         <input class="input" id="h-email" type="email" placeholder="contoh: admin@rsudbandung.co.id" required></label>
       <label class="field"><span>No. Telepon (kantor)</span>
         <div class="phone-wrap">
-          <select class="input ccode" id="h-cc">${countryCodeOptionsHTML("+62")}</select>
+          ${countryCodeControlHTML("h-cc", "+62")}
           <input class="input" id="h-phone" type="tel" placeholder="contoh: 22 4213 00" required>
         </div>
-        <small class="hint">Kode negara otomatis — ketik tanpa awalan 0 / +62</small>
+        <small class="hint">Pilih kode negara, lalu ketik nomor tanpa awalan 0 / kode negara</small>
       </label>
       ${pwFieldHTML("h-pass", "contoh: RSbandung4!")}
       <div class="grid2">
@@ -370,6 +371,7 @@ function renderHospStep1(body) {
     </form>`;
 
   const pwCtl = bindPasswordPair(body, "h-pass");
+  bindCountryCodeControls(body);
   bindCleanInput(body.querySelector("#h-name"), cleanDisplayName);
   bindCleanInput(body.querySelector("#h-phone"), sanitizePhoneTyping);
   bindTimePicker(body.querySelector("#h-open"));
@@ -379,11 +381,12 @@ function renderHospStep1(body) {
     e.preventDefault();
     const g = id => body.querySelector(id).value.trim();
     const cc = body.querySelector("#h-cc").value;
-    const localPhone = phoneLocalPart(body.querySelector("#h-phone").value);
+    const localPhone = phoneLocalPart(body.querySelector("#h-phone").value, cc);
     if (!localPhone) return toast("Nomor telepon kantor wajib diisi", "error");
     if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon kantor tidak valid (8–13 digit)", "error");
-    const openTime = g("#h-open");
-    const closeTime = g("#h-close");
+    const openTime = normalizeTimeValue(g("#h-open"));
+    const closeTime = normalizeTimeValue(g("#h-close"));
+    if (!openTime || !closeTime) return toast("Jam buka dan jam tutup wajib diisi (format 24 jam).", "error");
     const hoursError = operatingHoursError(openTime, closeTime);
     if (hoursError) return toast(hoursError, "error");
     const phone = cc + localPhone;

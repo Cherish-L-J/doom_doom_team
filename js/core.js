@@ -439,15 +439,16 @@ function statusBadge(status) {
     APPROVED: ["Disetujui — Menuju RS", "badge-info"],
     ARRIVED: ["Sudah Tiba di RS", "badge-info"],
     DONATING: ["Sedang Proses Donor", "badge-urgent"],
-    COMPLETED: ["Selesai", "badge-ok"],
+    COMPLETED: ["Berhasil", "badge-ok"],
     NOT_ELIGIBLE: ["Tidak Layak", "badge-urgent"],
     CANCELLED: ["Dibatalkan", "badge-low"],
     REJECTED: ["Ditolak", "badge-urgent"],
     ACTIVE: ["Aktif", "badge-urgent"],
-    FULFILLED: ["Tercukupi", "badge-ok"],
+    FULFILLED: ["Berhasil", "badge-ok"],
     BERHASIL: ["Berhasil", "badge-ok"],
-    GAGAL: ["Gagal", "badge-urgent"],
+    GAGAL: ["Tidak Layak / Gagal", "badge-urgent"],
     DIBATALKAN: ["Dibatalkan", "badge-low"],
+    DITOLAK: ["Ditolak", "badge-urgent"],
   };
   const [label, cls] = map[status] || [status || "-", "badge-low"];
   return `<span class="badge ${cls}">${esc(label)}</span>`;

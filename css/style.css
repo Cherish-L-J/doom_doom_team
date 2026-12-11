@@ -307,23 +307,22 @@ textarea.input { resize: vertical; }
 .kyc-map-preview:hover { text-decoration: none; filter: brightness(.97); }
 
 /* ---------------------------------------------------------------- Hospital */
-.stock-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 14px; width: 100%; }
-@media (min-width: 560px) { .stock-grid { grid-template-columns: 1fr 1fr; } }
+.stock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 12px; width: 100%; }
+@media (min-width: 900px) { .stock-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .stock-item {
-  display: flex; flex-direction: column; gap: 8px;
-  background: #f8f9fb; border-radius: 12px; padding: 12px;
+  display: flex; flex-direction: column; gap: 5px;
+  background: #f8f9fb; border-radius: 10px; padding: 8px 9px;
   min-width: 0;
 }
-.stock-label { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.stock-range { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-.stock-limit { font-size: .7rem; color: var(--ink-soft); white-space: nowrap; }
-.stock-limit b { color: var(--ink); font-size: .76rem; }
-.stock-body { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.stock-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.stock-need small { font-size: .66rem; color: var(--ink-soft); }
-.switch input:disabled + i { opacity: .5; }
-.switch input:disabled ~ small { opacity: .7; }
-.stock-item .stock-val { width: 74px; padding: 8px; text-align: center; }
+.stock-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0; }
+.stock-head .blood-pill.sm { min-width: 32px; padding: 1px 6px; font-size: .72rem; }
+.stock-label { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.stock-range { display: flex; flex-direction: column; gap: 0; line-height: 1.12; min-width: 0; }
+.stock-limit { font-size: .58rem; color: var(--ink-soft); white-space: nowrap; }
+.stock-limit b { color: var(--ink); font-size: .64rem; }
+.stock-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.stock-count { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.stock-item .stock-val { width: 100%; min-width: 0; padding: 3px 2px; text-align: center; font-size: .8rem; border-radius: 8px; }
 .switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .switch input { display: none; }
 .switch i {
@@ -335,6 +334,13 @@ textarea.input { resize: vertical; }
 }
 .switch input:checked + i { background: var(--ok); }
 .switch input:checked + i::after { left: 18px; }
+/* Varian switch ringkas untuk kartu stok */
+.stock-need small { display: none; }
+.stock-need i { width: 30px; height: 17px; }
+.stock-need i::after { width: 13px; height: 13px; }
+.stock-need input:checked + i::after { left: 15px; }
+.switch input:disabled + i { opacity: .5; }
+.switch input:disabled ~ small { opacity: .7; }
 .stepper-input { display: flex; align-items: center; gap: 8px; }
 .stepper-input button {
   width: 44px; height: 44px; border-radius: 12px; border: 1.5px solid var(--line);
@@ -342,13 +348,21 @@ textarea.input { resize: vertical; }
 }
 .stepper-input .input { text-align: center; font-size: 1.1rem; font-weight: 800; }
 .blood-select { display: flex; flex-wrap: wrap; gap: 8px; }
-.blood-select .blood-pill.big { cursor: pointer; border: 2px solid var(--line); background: #eef1f6; color: var(--ink); }
+.blood-select .blood-pill.big {
+  cursor: pointer; border: 2px solid var(--line);
+  background: #eef1f6; color: var(--ink);
+  appearance: none; -webkit-appearance: none;
+  box-shadow: none; transition: background .15s, border-color .15s, color .15s;
+}
 .blood-select .blood-pill.big:hover { background: #e3e7ee; }
-.blood-select .blood-pill.sel { background: var(--primary); border-color: var(--primary); color: #fff; }
+.blood-select .blood-pill.big:focus-visible { outline: 3px solid rgba(211, 47, 47, .28); outline-offset: 2px; }
+.blood-select .blood-pill.sel,
+.blood-select .blood-pill.sel:hover { background: var(--primary); border-color: var(--primary); color: #fff; }
 .blood-select .blood-pill.disabled,
 .blood-select .blood-pill:disabled {
   cursor: not-allowed; opacity: .55; background: #e7e9ee; color: var(--ink-soft);
-  border-style: dashed; text-decoration: line-through;
+  border-color: var(--line); border-style: dashed; text-decoration: line-through;
+  box-shadow: none;
 }
 .blood-select .blood-pill.disabled:hover,
 .blood-select .blood-pill:disabled:hover { background: #e7e9ee; }
@@ -356,13 +370,19 @@ textarea.input { resize: vertical; }
 .urg-btn {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
   padding: 12px 14px; border-radius: 12px; border: 2px solid var(--line);
-  background: #fff; cursor: pointer; text-align: left; font-family: inherit;
+  background: #f8f9fb; color: var(--ink); cursor: pointer; text-align: left;
+  font-family: inherit; box-shadow: none; appearance: none; -webkit-appearance: none;
+  transition: background .15s, border-color .15s, color .15s, box-shadow .15s;
 }
+.urg-btn:hover { background: #eef1f6; }
+.urg-btn:focus-visible { outline: 3px solid rgba(211, 47, 47, .28); outline-offset: 2px; }
 .urg-btn strong { font-size: .85rem; }
 .urg-btn small { color: var(--ink-soft); }
+.urg-btn.sel { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .02); }
 .urg-btn.sel.high { border-color: var(--urgent); background: var(--primary-soft); }
 .urg-btn.sel.mid { border-color: var(--amber); background: var(--amber-soft); }
 .urg-btn.sel.low { border-color: var(--ok); background: var(--ok-soft); }
+.urg-btn.sel strong { color: var(--ink); }
 .applicant .action-row { margin-top: 8px; }
 .selected-donor .card-inner { padding: 14px 18px; }
 
@@ -507,8 +527,32 @@ textarea.input { resize: vertical; }
 .time-input::-webkit-calendar-picker-indicator { cursor: pointer; }
 
 /* Phone dengan kode negara */
-.phone-wrap { display: flex; gap: 8px; }
-.phone-wrap .ccode { width: 108px; flex-shrink: 0; }
+.phone-wrap { display: flex; gap: 8px; align-items: stretch; }
+.phone-wrap > .input { flex: 1 1 auto; min-width: 0; }
+.phone-wrap .ccode { width: 92px; flex: 0 0 92px; }
+.cc-select { position: relative; flex: 0 0 92px; width: 92px; }
+.cc-select .cc-trigger {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  gap: 4px; padding: 11px 9px; cursor: pointer; text-align: left;
+}
+.cc-current { font-weight: 800; font-size: .86rem; white-space: nowrap; }
+.cc-caret { font-size: .7rem; color: var(--ink-soft); }
+.cc-select.open .cc-trigger { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(211, 47, 47, .12); }
+.cc-menu {
+  position: absolute; z-index: 80; top: calc(100% + 4px); left: 0;
+  width: min(280px, 82vw); max-height: 290px; overflow-y: auto;
+  background: #fff; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 12px 36px rgba(20,20,30,.18); padding: 5px;
+}
+.cc-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; border: none; background: none; color: var(--ink);
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  font: inherit; font-size: .8rem; text-align: left;
+}
+.cc-option:hover, .cc-option.selected { background: var(--primary-soft); color: var(--urgent); }
+.cc-option b { font-size: .74rem; white-space: nowrap; opacity: .8; }
+.cc-option span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .input.sm { width: 72px; padding: 6px 8px; font-size: .8rem; }
 
 /* Hero beranda pendonor (gaya mobile app) */
@@ -540,38 +584,57 @@ textarea.input { resize: vertical; }
 }
 
 /* Stok RS dengan batas min/maks */
-.stock-label { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; }
-.stock-range { display: flex; gap: 6px; }
-.stock-range label { font-size: .68rem; color: var(--ink-soft); display: flex; align-items: center; gap: 4px; }
-.stock-count { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.stock-tag { font-size: .66rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.stock-tag { font-size: .56rem; font-weight: 700; padding: 1px 5px; border-radius: 999px; white-space: nowrap; align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .stock-tag.low { background: var(--amber-soft); color: var(--amber); }
 .stock-tag.high { background: var(--primary-soft); color: var(--urgent); }
 .stock-tag.ok { background: var(--ok-soft); color: var(--ok); }
 .stock-item.warn-low { outline: 2px solid var(--amber); }
 .stock-item.warn-high { outline: 2px solid var(--urgent); }
-.stock-body { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; }
-.stock-stepper { display: flex; align-items: center; gap: 6px; }
+.stock-stepper { display: flex; align-items: center; gap: 4px; }
 .stock-step {
-  width: 34px; height: 34px; border-radius: 10px; border: 1.5px solid var(--line);
-  background: var(--card); color: var(--ink); font-size: 1.05rem; font-weight: 800;
-  cursor: pointer; line-height: 1;
+  width: 26px; height: 26px; border-radius: 8px; border: 1.5px solid var(--line);
+  background: var(--card); color: var(--ink); font-size: .9rem; font-weight: 800;
+  cursor: pointer; line-height: 1; padding: 0; flex: 0 0 auto;
 }
 .stock-step:hover { border-color: var(--primary); color: var(--primary); }
-.stock-item .input.sm { width: 66px; padding: 6px 4px; text-align: center; }
+.stock-item .input.sm { width: 56px; padding: 4px 2px; text-align: center; }
 .stock-need small { white-space: nowrap; color: var(--ink-soft); font-size: .68rem; }
-.stock-save-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
-.stock-save-row .muted { flex: 1; min-width: 180px; }
+.stock-save-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.stock-save-row .muted { flex: 1; min-width: 180px; font-size: .72rem; }
 .advisory-line { padding: 10px 12px; border-radius: 10px; font-size: .8rem; line-height: 1.45; margin: 10px 0; }
 .advisory-line.danger { background: var(--primary-soft); color: var(--urgent); }
 .advisory-line.warn { background: var(--amber-soft); color: var(--amber); }
 .advisory-line.ok { background: var(--ok-soft); color: var(--ok); }
 .advisory-line.info { background: var(--info-soft); color: var(--info); }
-@media (max-width: 420px) {
-  .stock-item { flex-wrap: wrap; }
-  .stock-body { align-items: stretch; width: 100%; }
-  .stock-count { justify-content: space-between; }
-}
+
+/* Aksi utama checkup & status broadcast */
+.btn-success { background: var(--ok); color: #fff; box-shadow: 0 4px 14px rgba(22, 163, 74, .24); }
+.btn-success:hover { background: #12803c; }
+.btn-muted, .btn-muted:disabled { background: #e5e7eb; color: #6b7280; border-color: #d1d5db; box-shadow: none; }
+.btn-muted { cursor: not-allowed; }
+.blood-pill.relevant { color: #111; font-weight: 900; box-shadow: inset 0 0 0 1.5px #111; }
+.blood-pill.dim { opacity: .34; filter: grayscale(1); background: #eef1f6; color: var(--ink-soft); font-weight: 600; }
+html.dark .blood-pill.relevant { color: #fff; box-shadow: inset 0 0 0 1.5px #fff; }
+html.dark .blood-pill.dim { background: #1b202a; color: #6f7a8c; }
+
+/* Antrean pendonor: accordion satu terbuka */
+.applicant-card { cursor: pointer; }
+.applicant-head { display: block; width: 100%; border: none; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.applicant-head .req-main { gap: 3px; }
+.applicant-detail { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .24s ease; }
+.applicant-card.open .applicant-detail { grid-template-rows: 1fr; }
+.applicant-detail-inner { overflow: hidden; }
+.applicant-detail-body { padding-top: 8px; border-top: 1px dashed var(--line); margin-top: 8px; }
+.applicant-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: .76rem; color: var(--ink-soft); margin: 4px 0 8px; }
+.applicant-facts b { color: var(--ink); }
+.selected-panel .req-card { margin: 0; }
+.rundown { display: flex; align-items: center; gap: 6px; margin: 12px 0; flex-wrap: wrap; }
+.rundown-step { display: inline-flex; align-items: center; gap: 5px; font-size: .7rem; font-weight: 700; color: var(--ink-soft); }
+.rundown-step i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: #eef1f6; color: var(--ink-soft); font-size: .62rem; }
+.rundown-step.done { color: var(--ok); }
+.rundown-step.done i { background: var(--ok); color: #fff; }
+.rundown-sep { color: var(--line); font-size: .7rem; }
+.track-note { font-size: .76rem; color: var(--ink-soft); margin: 6px 0; }
 
 /* Chat: tombol mulai chat & tools pesan */
 .chat-item.as-btn {
@@ -1908,14 +1971,24 @@ html.dark .blood-chip.active { background: var(--primary); border-color: var(--p
 html.dark .mobile-hero .chip { background: rgba(255, 255, 255, .16); color: #fff; }
 html.dark .btn-outline { background: transparent; border-color: var(--primary); color: var(--primary); }
 html.dark .btn-ghost { border-color: var(--line); color: var(--ink); }
+html.dark .cc-menu { background: #202633; border-color: var(--line); box-shadow: 0 12px 36px rgba(0,0,0,.45); }
+html.dark .cc-option:hover, html.dark .cc-option.selected { background: var(--primary-soft); color: #ff8a8a; }
+html.dark .btn-muted, html.dark .btn-muted:disabled { background: #2a303c; color: #8b95a7; border-color: #394255; }
 html.dark .bottomnav-item { color: var(--ink-soft); }
 html.dark .switch i { background: #3a4354; }
 html.dark .switch input:checked + i { background: var(--ok); }
 html.dark .blood-select .blood-pill.big { background: #202633; color: var(--ink); border-color: var(--line); }
 html.dark .blood-select .blood-pill.big:hover { background: #2a3242; }
-html.dark .blood-select .blood-pill.sel { background: var(--primary); border-color: var(--primary); color: #fff; }
+html.dark .blood-select .blood-pill.sel,
+html.dark .blood-select .blood-pill.sel:hover { background: var(--primary); border-color: var(--primary); color: #fff; }
 html.dark .blood-select .blood-pill.disabled,
 html.dark .blood-select .blood-pill:disabled { background: #1b202a; color: #6f7a8c; border-color: #2c3342; }
+html.dark .urg-btn { background: #202633; color: var(--ink); border-color: var(--line); }
+html.dark .urg-btn:hover { background: #2a3242; }
+html.dark .urg-btn small { color: var(--ink-soft); }
+html.dark .urg-btn.sel.high { background: var(--primary-soft); border-color: var(--urgent); }
+html.dark .urg-btn.sel.mid { background: var(--amber-soft); border-color: var(--amber); }
+html.dark .urg-btn.sel.low { background: var(--ok-soft); border-color: var(--ok); }
 html.dark .stock-item { background: #202633; }
 html.dark .stock-limit b { color: var(--ink); }
 html.dark .pw-match.ok { color: var(--ok); }

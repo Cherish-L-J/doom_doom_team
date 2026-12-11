@@ -399,29 +399,35 @@ function renderChatRoom(view, roomIdParam) {
       } else {
         if (partnerRole === "DONOR") roomUpdate.donorId = partnerUid;
         else if (partnerRole === "HOSPITAL") roomUpdate.hospitalId = partnerUid;
-      // Simpan metadata kedua peran dengan benar, termasuk saat RS yang memulai chat.
-      if (App.profile.role === "DONOR" || partnerData.role === "DONOR") {
-        roomUpdate.donorId = App.profile.role === "DONOR" ? uid : partnerUid;
       }
-      if (App.profile.role === "HOSPITAL" || partnerData.role === "HOSPITAL") {
-        roomUpdate.hospitalId = App.profile.role === "HOSPITAL" ? uid : partnerUid;
+      // Pastikan kedua peran tetap tersimpan, termasuk saat RS yang memulai chat
+      // dari halaman Peta (alur yang sebelumnya tidak menulis index percakapan).
+      if (myRole === "DONOR" || partnerRole === "DONOR") {
+        roomUpdate.donorId = myRole === "DONOR" ? uid : partnerUid;
       }
+      if (myRole === "HOSPITAL" || partnerRole === "HOSPITAL") {
+        roomUpdate.hospitalId = myRole === "HOSPITAL" ? uid : partnerUid;
+      }
+      roomUpdate.participants = { [uid]: true, [partnerUid]: true };
       await db.ref("chats/" + roomId + "/messages/" + key).set({
         senderId: uid,
+        recipientId: partnerUid,
         timestamp: now,
         read: false,
         edited: false,
         ...payload,
       });
       await db.ref("chats/" + roomId).update(roomUpdate);
-      // Index percakapan agar daftar chat dapat dimuat tanpa membaca /chats.
+      // Index percakapan agar daftar chat (termasuk chat dari Peta) langsung
+      // memuat room ini tanpa perlu membaca seluruh /chats.
       await Promise.all([
         db.ref("userChats/" + uid + "/" + roomId).set(true),
         db.ref("userChats/" + partnerUid + "/" + roomId).set(true),
       ]);
-    }
+      return true;
     } catch (err) {
       toast("Gagal mengirim: " + (err.message || err), "error");
+      return false;
     }
   }
 
@@ -1654,7 +1660,7 @@ function mountRadarMap(page, opts = {}) {
 
     if (showSummary) {
       const hospitalNote = isHospital
-        ? `Menampilkan lokasi RS Anda dan ${foundDonors.length} pendonor layak bergolongan ${selectedBlood} di sekitar lokasi RS.`
+        ? `Posisi RS Anda menjadi titik acuan peta. Menampilkan ${foundDonors.length} pendonor layak bergolongan ${selectedBlood} di sekitar lokasi RS.`
         : hospitalFiltered
         ? `Menampilkan ${displayedHosp.length} RS yang relevan dengan kebutuhan/stok ${selectedBlood}.`
         : hasAnyRelevanceData
@@ -1668,41 +1674,48 @@ function mountRadarMap(page, opts = {}) {
             <div class="radar-sum-head">
               <div>
                 <h4>📡 Hasil Pemindaian (${esc(selectedBlood)})</h4>
-                <small class="muted">Pendonor cocok persis diurutkan lebih dulu, lalu donor kompatibel.</small>
+                <small class="muted">${isHospital
+                  ? "Hanya pendonor layak dengan golongan darah yang dipilih yang ditampilkan."
+                  : "Pendonor cocok persis diurutkan lebih dulu, lalu donor kompatibel."}</small>
               </div>
               <div class="radar-sum-counts">
-                <span class="badge badge-info">🏥 ${displayedHosp.length} RS</span>
+                ${isHospital
+                  ? `<span class="badge badge-info">🏥 Titik acuan RS</span>`
+                  : `<span class="badge badge-info">🏥 ${displayedHosp.length} RS</span>`}
                 <span class="badge badge-urgent">🩸 ${foundDonors.length} Pendonor</span>
               </div>
             </div>
 
-            <div class="radar-relevance-note ${hospitalFiltered ? "ok" : "warn"}">${esc(hospitalNote)}</div>
+            <div class="radar-relevance-note ${isHospital || hospitalFiltered ? "ok" : "warn"}">${esc(hospitalNote)}</div>
 
-            <h4 class="form-sub">${isHospital ? "Lokasi Rumah Sakit Anda" : "Rumah Sakit"} (${displayedHosp.length})</h4>
-            ${displayedHosp.length ? `
-              <div class="radar-list">
-                ${displayedHosp.map(h => {
-                  const stockText = h.stockVal != null ? `${h.stockVal} kantong` : "belum diisi";
-                  const relClass = h.relevance === "urgent" ? "badge-urgent" : h.isRelevant ? "badge-mid" : "badge-low";
-                  return `
-                  <div class="radar-item">
-                    <div class="radar-item-main">
-                      <strong>🏥 ${esc(h.u.name || "Rumah Sakit")}
-                        <span class="badge ${relClass}">${esc(h.relevanceLabel)}</span>
-                      </strong>
-                      <small class="muted">📍 ${h.distKm.toFixed(1)} km · ${h.verified ? "✓ Terverifikasi" : "⏳ KYC"} ·
-                        Stok ${esc(selectedBlood)}: <b>${esc(stockText)}</b>${h.minVal ? ` (min ${h.minVal})` : ""}</small>
-                    </div>
-                    <div class="radar-item-actions">
-                      <button type="button" class="btn btn-sm btn-ghost" data-pan="${h.u.lat},${h.u.lng}">Peta</button>
-                      ${h.id !== (App.user && App.user.uid)
-                        ? `<a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(App.user.uid, h.id)}">💬 ${isHospital ? "Hubungi" : "Chat"}</a>`
-                        : `<span class="badge badge-ok">Lokasi RS Anda</span>`}
-                      ${role === "DONOR" ? `<a class="btn btn-sm btn-primary" href="#/map?hospital=${esc(h.id)}">🧭 Rute</a>` : ""}
-                    </div>
-                  </div>`;
-                }).join("")}
-              </div>` : `<p class="muted small">Belum ada rumah sakit dengan koordinat lokasi.</p>`}
+            ${isHospital
+              ? `<h4 class="form-sub">🏥 Posisi Rumah Sakit (titik acuan)</h4>
+                 <p class="muted small">Lokasi <b>${esc((App.profile && App.profile.name) || "rumah sakit Anda")}</b> hanya dipakai sebagai pusat/titik acuan pemindaian di peta dan tidak dihitung sebagai hasil pendonor.</p>`
+              : `<h4 class="form-sub">Rumah Sakit (${displayedHosp.length})</h4>
+                 ${displayedHosp.length ? `
+                   <div class="radar-list">
+                     ${displayedHosp.map(h => {
+                       const stockText = h.stockVal != null ? `${h.stockVal} kantong` : "belum diisi";
+                       const relClass = h.relevance === "urgent" ? "badge-urgent" : h.isRelevant ? "badge-mid" : "badge-low";
+                       return `
+                       <div class="radar-item">
+                         <div class="radar-item-main">
+                           <strong>🏥 ${esc(h.u.name || "Rumah Sakit")}
+                             <span class="badge ${relClass}">${esc(h.relevanceLabel)}</span>
+                           </strong>
+                           <small class="muted">📍 ${h.distKm.toFixed(1)} km · ${h.verified ? "✓ Terverifikasi" : "⏳ KYC"} ·
+                             Stok ${esc(selectedBlood)}: <b>${esc(stockText)}</b>${h.minVal ? ` (min ${h.minVal})` : ""}</small>
+                         </div>
+                         <div class="radar-item-actions">
+                           <button type="button" class="btn btn-sm btn-ghost" data-pan="${h.u.lat},${h.u.lng}">Peta</button>
+                           ${h.id !== (App.user && App.user.uid)
+                             ? `<a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(App.user.uid, h.id)}">💬 Chat</a>`
+                             : `<span class="badge badge-ok">Lokasi RS Anda</span>`}
+                           ${role === "DONOR" ? `<a class="btn btn-sm btn-primary" href="#/map?hospital=${esc(h.id)}">🧭 Rute</a>` : ""}
+                         </div>
+                       </div>`;
+                     }).join("")}
+                   </div>` : `<p class="muted small">Belum ada rumah sakit dengan koordinat lokasi.</p>`}`}
 
             <h4 class="form-sub">Pendonor Layak ${esc(selectedBlood)} (${foundDonors.length})</h4>
             <p class="muted small radar-donor-rule">
@@ -1767,12 +1780,23 @@ function mountRadarMap(page, opts = {}) {
   }
 
   // Baca hanya node peta yang dibutuhkan (bukan root "/").
-  const readMapRoot = () => readNodes([
-    { key: ["Users"], path: "Users" },
-    { key: ["available_donors"], path: "available_donors" },
-    { key: ["normal_broadcasts"], path: "normal_broadcasts" },
-    { key: ["emergency_requests"], path: "emergency_requests" },
-  ]);
+  // donorHistory dibaca terpisah & opsional agar kriteria "maks 5x donor/tahun"
+  // pada DonorEligibility tetap dapat dievaluasi bila rules mengizinkan.
+  const readMapRoot = async () => {
+    const root = await readNodes([
+      { key: ["Users"], path: "Users" },
+      { key: ["available_donors"], path: "available_donors" },
+      { key: ["normal_broadcasts"], path: "normal_broadcasts" },
+      { key: ["emergency_requests"], path: "emergency_requests" },
+    ]);
+    try {
+      const snap = await db.ref("donorHistory").once("value");
+      root.donorHistory = snap.val() || {};
+    } catch (e) {
+      root.donorHistory = {};
+    }
+    return root;
+  };
 
   async function runRadarScan() {
     if (disposed) return;
@@ -1811,7 +1835,7 @@ function mountRadarMap(page, opts = {}) {
       pill.hidden = true;
       btn.disabled = false;
       btn.textContent = scanLabel;
-      renderDataOnMap(rootSnap.val() || {}, true);
+      renderDataOnMap(root || {}, true);
       toast(`Pemindaian selesai (${selectedBlood})`, "success");
     }, 1300);
   }
@@ -1940,7 +1964,7 @@ registerRoute("hospital/requests", (view) => {
         </div>
         <div class="action-row wrap">
           ${r.status === "ACTIVE"
-            ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Kelola Pengajuan</a>
+            ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Lihat Detail Broadcast</a>
                <button type="button" class="btn btn-sm btn-danger" data-cancel-req="${id}">Batalkan Siaran</button>`
             : `<a class="btn btn-sm btn-outline" href="#/hospital/history/${id}">Lihat Detail</a>`}
         </div>

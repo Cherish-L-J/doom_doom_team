@@ -216,7 +216,7 @@ registerRoute("hospital", (view) => {
       <h2>${esc(App.profile.name || "Rumah Sakit")}</h2>
       <p>Dashboard manajemen stok & siaran kebutuhan darah.</p>
       <div class="chip-row">
-        <span class="chip">🕒 ${esc(App.profile.openTime || "-")} – ${esc(App.profile.closeTime || "-")}</span>
+        <span class="chip">🕒 ${esc(normalizeTimeValue(App.profile.openTime, "-"))} – ${esc(normalizeTimeValue(App.profile.closeTime, "-"))}</span>
         ${verif.chip}
       </div>
     </section>
@@ -276,23 +276,21 @@ registerRoute("hospital", (view) => {
       stockState.locked[b] = autoOn || autoOff;
       return `
       <div class="stock-item" data-b="${b}">
-        <div class="stock-label">
-          <span class="blood-pill ${b.replace("+","pos").replace("-","neg")}">${b}</span>
+        <div class="stock-head">
+          <span class="blood-pill sm ${b.replace("+","pos").replace("-","neg")}">${b}</span>
           <div class="stock-range" title="Batas otomatis dari rata-rata pemakaian ${b}">
             <span class="stock-limit">min <b>${limits.min}</b></span>
             <span class="stock-limit">maks <b>${limits.max}</b></span>
           </div>
+          <label class="switch stock-need" title="${autoOn ? "Wajib aktif: stok di bawah minimum" : autoOff ? "Tidak dapat diaktifkan: stok sudah di atas maksimum" : "Dapat diaktifkan manual"}">
+            <input type="checkbox" data-b="${b}" ${stockState.need[b] ? "checked" : ""} ${(autoOn || autoOff) ? "disabled" : ""}><i></i><small>butuh donor</small>
+          </label>
         </div>
         <div class="stock-body">
-          <div class="stock-count">
-            <div class="stock-stepper">
-              <button type="button" class="stock-step" data-step="-1" data-b="${b}" aria-label="Kurangi kantong ${b}">−</button>
-              <input class="input stock-val" data-b="${b}" type="number" min="0" value="${esc(stockState.stock[b])}">
-              <button type="button" class="stock-step" data-step="1" data-b="${b}" aria-label="Tambah kantong ${b}">+</button>
-            </div>
-            <label class="switch stock-need" title="${autoOn ? "Wajib aktif: stok di bawah minimum" : autoOff ? "Tidak dapat diaktifkan: stok sudah di atas maksimum" : "Dapat diaktifkan manual"}">
-              <input type="checkbox" data-b="${b}" ${stockState.need[b] ? "checked" : ""} ${(autoOn || autoOff) ? "disabled" : ""}><i></i><small>butuh donor</small>
-            </label>
+          <div class="stock-stepper">
+            <button type="button" class="stock-step" data-step="-1" data-b="${b}" aria-label="Kurangi kantong ${b}">−</button>
+            <input class="input stock-val" data-b="${b}" type="number" min="0" value="${esc(stockState.stock[b])}">
+            <button type="button" class="stock-step" data-step="1" data-b="${b}" aria-label="Tambah kantong ${b}">+</button>
           </div>
           <span class="stock-tag"></span>
         </div>
@@ -341,19 +339,23 @@ registerRoute("hospital", (view) => {
       let tag = item.querySelector(".stock-tag");
       if (!tag) { tag = document.createElement("span"); tag.className = "stock-tag"; item.querySelector(".stock-body").appendChild(tag); }
       if (val < min) {
-        tag.textContent = `⚠️ di bawah minimum (${min}) — butuh donor`;
+        tag.textContent = `⚠️ < min`;
+        tag.title = `Di bawah minimum (${min}) — butuh donor`;
         tag.className = "stock-tag low";
         item.classList.add("warn-low"); item.classList.remove("warn-high");
       } else if (val > max) {
-        tag.textContent = `⛔ melebihi kapasitas (maks ${max})`;
+        tag.textContent = `⛔ > maks`;
+        tag.title = `Melebihi kapasitas (maks ${max})`;
         tag.className = "stock-tag high";
         item.classList.add("warn-high"); item.classList.remove("warn-low");
       } else if (val === max) {
-        tag.textContent = `✓ penuh (maks ${max})`;
+        tag.textContent = `✓ penuh`;
+        tag.title = `Penuh (maks ${max})`;
         tag.className = "stock-tag ok";
         item.classList.remove("warn-low", "warn-high");
       } else {
-        tag.textContent = `✓ aman (${min}–${max})`;
+        tag.textContent = `✓ aman`;
+        tag.title = `Aman (${min}–${max})`;
         tag.className = "stock-tag ok";
         item.classList.remove("warn-low", "warn-high");
       }
@@ -534,7 +536,7 @@ registerRoute("hospital", (view) => {
         </div>
         <div class="action-row wrap">
           ${r.status === "ACTIVE"
-            ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Kelola Pengajuan</a>
+            ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Lihat Detail Broadcast</a>
                <button type="button" class="btn btn-sm btn-danger" data-cancel-req="${id}">Batalkan Siaran</button>`
             : `<a class="btn btn-sm btn-outline" href="#/hospital/history/${id}">Lihat Detail</a>`}
         </div>
@@ -553,8 +555,9 @@ registerRoute("hospital", (view) => {
         btn.disabled = true;
         btn.textContent = "Membatalkan…";
         const ok = await cancelHospitalBroadcast(reqId);
-        if (ok) navigate("#/hospital");
-        else if (btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Siaran"; }
+        // Listener emergency_requests di atas sudah memperbarui kartu secara
+        // real-time. Jangan memaksa pindah rute bila tetap di Beranda RS.
+        if (!ok && btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Siaran"; }
       };
     });
   });
@@ -580,7 +583,7 @@ registerRoute("hospital/history", (view, params) => {
       <div id="h-reqs" class="feed"></div>
     </section>
     <section>
-      <div class="section-head"><h3>🩸 Donasi Masuk</h3><small class="muted">Termasuk berhasil, gagal, dan dibatalkan</small></div>
+      <div class="section-head"><h3>🩸 Donasi Masuk</h3><small class="muted">Status: Berhasil atau Dibatalkan</small></div>
       <div id="h-hist" class="feed"></div>
     </section>`;
 
@@ -607,8 +610,8 @@ registerRoute("hospital/history", (view, params) => {
       <div class="detail-head">
         <div>
           <div class="chip-row">${urgencyBadge(r.urgency)} ${statusBadge(r.status)}</div>
-          <h4>${esc(r.hospitalName || "Rumah Sakit")}</h4>
-          <small class="muted">${esc(r.locationLabel || "-")}</small>
+          <h4>🏥 RS Pengirim: ${esc(r.hospitalName || "Rumah Sakit")}</h4>
+          <small class="muted">📍 ${esc(r.locationLabel || "-")}</small>
         </div>
         <span class="blood-pill big ${String(r.bloodType || "").replace("+", "pos").replace("-", "neg")}">${esc(r.bloodType || "-")}</span>
       </div>
@@ -619,7 +622,7 @@ registerRoute("hospital/history", (view, params) => {
       </div>
       ${r.message ? `<blockquote class="note">${esc(r.message)}</blockquote>` : ""}
       ${r.cancelledAt ? `<p class="muted small">Dibatalkan: ${fmtDateTime(r.cancelledAt)}</p>` : ""}
-      <h4 class="form-sub">Pengajuan Pendonor (${rows.length})</h4>
+      <h4 class="form-sub">Pendonor yang Mendaftar (${rows.length})</h4>
       ${rows.length ? `<div class="feed">${rows.map(([uid, a]) => {
         const d = donors[uid] || {};
         return `<div class="req-card hist">
@@ -638,7 +641,7 @@ registerRoute("hospital/history", (view, params) => {
       <div class="action-row wrap" id="hd-actions"></div>`;
     const actions = [];
     if (r.status === "ACTIVE") {
-      actions.push({ label: "Kelola Pengajuan", primary: true, onClick: (close) => { close(); navigate("#/hospital/applicants/" + reqId); } });
+      actions.push({ label: "Lihat Detail Broadcast", primary: true, onClick: (close) => { close(); navigate("#/hospital/applicants/" + reqId); } });
       actions.push({
         label: "Batalkan Siaran", danger: true, onClick: async (close) => {
           if (!await confirmDialog("Batalkan siaran darurat?", "Pelamar aktif akan diberi status DIBATALKAN.", "Ya, Batalkan Siaran")) return false;
@@ -680,7 +683,7 @@ registerRoute("hospital/history", (view, params) => {
           </div>
           <div class="action-row wrap">
             <button type="button" class="btn btn-sm btn-outline" data-detail-req="${id}">Lihat Detail</button>
-            ${r.status === "ACTIVE" ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Kelola Pengajuan</a>` : ""}
+            ${r.status === "ACTIVE" ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Lihat Detail Broadcast</a>` : ""}
           </div>
         </div>`;
     }).join("") : `<div class="empty">Belum ada siaran darurat atas nama rumah sakit Anda.</div>`;
@@ -699,6 +702,9 @@ registerRoute("hospital/history", (view, params) => {
     for (const dUid in donorHistory) {
       for (const h of Object.values(donorHistory[dUid] || {})) {
         if (!h) continue;
+        const st = String(h.status || "BERHASIL").toUpperCase();
+        // Riwayat RS hanya menampilkan dua status: Berhasil dan Dibatalkan.
+        if (["GAGAL", "NOT_ELIGIBLE", "REJECTED"].includes(st)) continue;
         const belongs = h.hospitalId ? h.hospitalId === App.user.uid : h.hospitalName === myName;
         if (belongs) {
           rows.push({
@@ -783,7 +789,7 @@ registerRoute("hospital/create", (view) => {
             const c = stockBase(b);
             const blocked = c.sufficient;
             return `<button type="button" class="blood-pill big ${b.replace("+","pos").replace("-","neg")} ${blocked ? "disabled" : ""}"
-              data-b="${b}" ${blocked ? "disabled aria-disabled=\"true\"" : ""}
+              data-b="${b}" aria-pressed="false" ${blocked ? "disabled aria-disabled=\"true\"" : ""}
               title="${blocked ? `Stok ${b} sudah mencukupi (${c.val} dari maks ${c.max})` : `Siarkan kebutuhan ${b}`}">${b}</button>`;
           }).join("")}
         </div>
@@ -798,7 +804,7 @@ registerRoute("hospital/create", (view) => {
         <h4 class="form-sub">Tingkat urgensi</h4>
         <div class="urgency-select" id="urgency-select">
           ${Object.entries(URGENCY).map(([k, v]) => `
-            <button type="button" class="urg-btn ${k.toLowerCase()}" data-u="${k}">
+            <button type="button" class="urg-btn ${k.toLowerCase()}" data-u="${k}" aria-pressed="false">
               <strong>${v.label}</strong><small>${v.desc}</small>
             </button>`).join("")}
         </div>
@@ -853,14 +859,20 @@ registerRoute("hospital/create", (view) => {
   }
 
   const selBlood = (b, silent = false) => {
-    const el = Array.from(page.querySelectorAll("#blood-select .blood-pill")).find(x => x.dataset.b === b);
+    const pills = Array.from(page.querySelectorAll("#blood-select .blood-pill"));
+    const el = pills.find(x => x.dataset.b === b);
     if (!el || el.disabled) {
       const c = stockBase(b);
       if (c.sufficient && !silent) toast(`Stok ${b} sudah mencukupi (${c.val} dari maks ${c.max}). Golongan ini tidak dapat disiarkan.`, "info");
       return;
     }
     selectedBlood = b;
-    page.querySelectorAll("#blood-select .blood-pill").forEach(x => x.classList.toggle("sel", x.dataset.b === b));
+    // Hanya satu pill yang boleh menyala; status disabled tidak pernah dipilih.
+    pills.forEach(x => {
+      const on = x === el;
+      x.classList.toggle("sel", on);
+      x.setAttribute("aria-pressed", on ? "true" : "false");
+    });
     updateAdvisory();
   };
   const blockNote = page.querySelector("#blood-block-note");
@@ -883,7 +895,11 @@ registerRoute("hospital/create", (view) => {
 
   const selUrg = (u) => {
     selectedUrgency = u;
-    page.querySelectorAll(".urg-btn").forEach(el => el.classList.toggle("sel", el.dataset.u === u));
+    page.querySelectorAll(".urg-btn").forEach(el => {
+      const on = el.dataset.u === u;
+      el.classList.toggle("sel", on);
+      el.setAttribute("aria-pressed", on ? "true" : "false");
+    });
   };
   page.querySelectorAll(".urg-btn").forEach(el => el.onclick = () => selUrg(el.dataset.u));
   selUrg("HIGH");
@@ -968,7 +984,9 @@ registerRoute("hospital/create", (view) => {
       await syncHospitalNormalBroadcast(uid, App.profile, activeBloods);
 
       toast(`Siaran Darurat (${u.label}) berhasil dikirim!`, "success");
-      navigate("#/hospital/applicants/" + reqId);
+      // Kembali ke Beranda RS agar kartu "Siaran Darurat Aktif" langsung terlihat
+      // beserta tombol Lihat Detail Broadcast / Batalkan Siaran.
+      navigate("#/hospital");
     } catch (err) {
       toast("Gagal: " + (err.message || err), "error");
       btn.disabled = false; btn.textContent = "📢 Kirim Siaran Sekarang";
@@ -982,6 +1000,98 @@ registerRoute("hospital/applicants", (view, params) => {
   const page = renderShell(view);
   page.innerHTML = `<div id="ap"></div>`;
   const el = page.querySelector("#ap");
+  let openUid = "";
+  let latestRoot = null;
+  const selInfo = { etaSeconds: null, meters: null, computedAt: 0 };
+
+  async function hospitalMarkArrived(donorUid, donorName, app) {
+    const now = Date.now();
+    await db.ref("applicants/" + reqId + "/" + donorUid).update({
+      status: "ARRIVED", arriveTime: fmtTime(now),
+    });
+    await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").set(donorUid);
+    await db.ref("checkins/" + donorUid).set({
+      donorUid, donorName: donorName || (app && app.donorName) || "Pendonor",
+      bloodType: (app && app.bloodType) || "-",
+      hospitalId: App.user.uid, hospitalName: App.profile.name,
+      requestId: reqId, arriveTime: fmtTime(now), arrivedAt: now, status: "ARRIVED",
+    });
+    appendHospitalMessage(App.user.uid, App.profile.name, donorUid, donorName || (app && app.donorName) || "Pendonor", reqId,
+      `✅ Kedatangan Anda di ${App.profile.name || "rumah sakit"} dikonfirmasi pukul ${fmtTime(now)}. Silakan menuju ruang pemeriksaan.`);
+  }
+
+  function paintSelectedPanel() {
+    const box = el.querySelector("#ap-selected");
+    if (!box || !latestRoot) return;
+    const r = ((latestRoot.emergency_requests || {})[reqId]) || {};
+    const selUid = r.selectedDonorUid;
+    if (!selUid) {
+      box.innerHTML = `<div class="card"><div class="card-inner center">
+        <h4>Belum ada pendonor terpilih</h4>
+        <p class="muted small">Pilih pendonor terdekat pada daftar di bawah untuk menerbitkan tiket QR.</p>
+      </div></div>`;
+      return;
+    }
+    const a = (((latestRoot.applicants || {})[reqId]) || {})[selUid] || {};
+    const name = a.donorName || "Pendonor terpilih";
+    const status = a.status || "PENDING";
+    const arrived = ["ARRIVED", "DONATING", "COMPLETED"].includes(status);
+    const verified = ["DONATING", "COMPLETED"].includes(status);
+    const etaSec = selInfo.etaSeconds;
+    const etaMin = etaSec != null ? Math.max(0, Math.round(etaSec / 60)) : null;
+    const nearHospital = arrived || (etaMin != null && etaMin < 1);
+    let action;
+    if (status === "PENDING") {
+      action = `<button type="button" class="btn btn-muted btn-block btn-lg" disabled>Menunggu Persetujuan Pendonor</button>`;
+    } else if (status === "APPROVED" && !nearHospital) {
+      action = `<button type="button" class="btn btn-muted btn-block btn-lg" disabled>Menunggu Pendonor Tiba${etaMin != null ? ` (${etaMin} menit)` : "…"}</button>`;
+    } else if (status === "APPROVED" || status === "ARRIVED") {
+      action = `<button type="button" class="btn btn-success btn-block btn-lg" id="ap-scan-ready">✅ Siap Donor (Scan QR)</button>`;
+    } else if (status === "DONATING") {
+      action = `<a class="btn btn-success btn-block btn-lg" href="#/hospital/checkup/${encodeURIComponent(selUid)}?req=${encodeURIComponent(reqId)}">🩺 Lanjut Verifikasi / Checkup</a>`;
+    } else {
+      action = `<button type="button" class="btn btn-muted btn-block btn-lg" disabled>Status: ${esc(status)}</button>`;
+    }
+    box.innerHTML = `
+      <div class="card selected-panel"><div class="card-inner">
+        <div class="req-top">
+          <div>
+            <small class="muted">Pendonor Terpilih</small>
+            <h4>🩸 ${esc(name)} <span class="blood-pill sm ${String(a.bloodType || "").replace("+","pos").replace("-","neg")}">${esc(a.bloodType || "-")}</span></h4>
+          </div>
+          ${statusBadge(status)}
+        </div>
+        <p class="track-note" id="sel-eta">${etaSec != null
+          ? `📍 Jarak tempuh <strong>${(Number(selInfo.meters || 0) / 1000).toFixed(1)} km</strong> · estimasi tiba <strong>${esc(fmtEta(etaSec))}</strong>`
+          : (arrived ? "✅ Pendonor sudah berada di rumah sakit." : "📍 Menghitung rute perjalanan nyata…")}</p>
+        <div class="rundown">
+          <span class="rundown-step done"><i>✓</i>Pendonor Terpilih</span><span class="rundown-sep">→</span>
+          <span class="rundown-step ${nearHospital ? "done" : ""}"><i>${nearHospital ? "✓" : "2"}</i>Menunggu Kehadiran</span><span class="rundown-sep">→</span>
+          <span class="rundown-step ${verified ? "done" : ""}"><i>${verified ? "✓" : "3"}</i>Verifikasi</span>
+        </div>
+        <div class="action-row wrap">
+          <button type="button" class="btn btn-outline" id="ap-chat-selected">💬 Chat</button>
+          ${status === "APPROVED" && !arrived ? `<button type="button" class="btn btn-outline" id="ap-arrive-selected">✅ Tandai Tiba</button>` : ""}
+        </div>
+        ${action}
+      </div></div>`;
+    const scanBtn = box.querySelector("#ap-scan-ready");
+    if (scanBtn) scanBtn.onclick = () =>
+      navigate(`#/hospital/scan?req=${encodeURIComponent(reqId)}&donor=${encodeURIComponent(selUid)}`);
+    const chatBtn = box.querySelector("#ap-chat-selected");
+    if (chatBtn) chatBtn.onclick = () => navigate(`#/chat/${roomIdFor(App.user.uid, selUid)}`);
+    const arriveBtn = box.querySelector("#ap-arrive-selected");
+    if (arriveBtn) arriveBtn.onclick = async () => {
+      if (!await confirmDialog("Konfirmasi kedatangan?", `${name} sudah tiba di rumah sakit?`, "Ya, Sudah Tiba")) return;
+      arriveBtn.disabled = true;
+      try {
+        await hospitalMarkArrived(selUid, name, a);
+        selInfo.etaSeconds = 0;
+        paintSelectedPanel();
+        toast(`Kedatangan ${name} dikonfirmasi.`, "success");
+      } catch (e) { toast("Gagal: " + (e.message || e), "error"); arriveBtn.disabled = false; }
+    };
+  }
 
   onNodes([
     { key: ["emergency_requests", reqId], path: "emergency_requests/" + reqId },
@@ -1002,80 +1112,136 @@ registerRoute("hospital/applicants", (view, params) => {
       el.innerHTML = `<div class="card"><div class="card-inner center"><h3>Siaran ${statusBadge(r.status)}</h3><a class="btn btn-outline" href="#/hospital">Kembali</a></div></div>`;
       return;
     }
-    const hosp = (root.Users || {})[r.hospitalId] || {};
-    const hLat = hosp.lat, hLng = hosp.lng;
-    const apps = Object.entries((root.applicants || {})[reqId] || {})
-      .filter(([, a]) => !["REJECTED", "NOT_ELIGIBLE", "CANCELLED"].includes(a.status))
-      .sort((a, b) => (a[1].status === "PENDING" ? 0 : 1) - (b[1].status === "PENDING" ? 0 : 1) || (a[1].distanceKm || 0) - (b[1].distanceKm || 0));
+    latestRoot = root;
+    const appsAll = (root.applicants || {})[reqId] || {};
+    const apps = Object.entries(appsAll)
+      .filter(([, a]) => a && !["REJECTED", "NOT_ELIGIBLE", "CANCELLED"].includes(a.status))
+      // Selalu urutkan dari jarak terdekat, bukan status atau waktu mendaftar.
+      .sort((a, b) => {
+        const da = Number(a[1].distanceKm);
+        const dbv = Number(b[1].distanceKm);
+        return (isFinite(da) ? da : Infinity) - (isFinite(dbv) ? dbv : Infinity);
+      });
+
+    const selectedUid = r.selectedDonorUid || "";
 
     el.innerHTML = `
       <div class="card"><div class="card-inner">
         <div class="detail-head">
           <div>
-            <h3>Kelola Pelamar</h3>
-            <small class="muted">${esc(r.hospitalName)} · ${esc(r.locationLabel)}</small>
+            <h3>🚨 Detail Broadcast &amp; Antrean Pendonor</h3>
+            <small class="muted">🏥 RS Pengirim: <strong>${esc(r.hospitalName || App.profile.name || "Rumah Sakit")}</strong></small>
+            <small class="muted">📍 ${esc(r.locationLabel || "Lokasi belum diatur")}</small>
             <div class="chip-row">${urgencyBadge(r.urgency)}
-              <span class="blood-pill ${r.bloodType.replace("+","pos").replace("-","neg")}">${esc(r.bloodType)}</span>
+              <span class="blood-pill ${String(r.bloodType || "").replace("+","pos").replace("-","neg")}">${esc(r.bloodType)}</span>
               <span class="bags">${r.bagsNeeded} kantong</span></div>
           </div>
         </div>
         <div class="action-row wrap">
-          <button class="btn btn-outline" id="ap-scan">📷 Scan / Cari Pendonor</button>
+          <a class="btn btn-outline" href="#/hospital">← Beranda RS</a>
           <button class="btn btn-danger" id="ap-cancel-broadcast">Batalkan Siaran</button>
         </div>
         ${!isVerifiedAccount(App.profile) ? `<div class="banner warn small">⚠️ Akun RS Anda belum terverifikasi KYC. Pengelolaan siaran lama tetap dapat dilakukan, tetapi siaran baru wajib menunggu verifikasi.</div>` : ""}
       </div></div>
-      <div class="section-head"><h3>🧑‍🤝‍🧑 Pendonor Bersedia (${apps.length})</h3></div>
-      <div id="ap-list" class="feed"></div>
-      <div id="ap-selected"></div>`;
+
+      <div id="ap-selected" class="selected-panel"></div>
+
+      <div class="section-head">
+        <div>
+          <h3>🧑‍🤝‍🧑 Pendonor yang Mendaftar (${apps.length})</h3>
+          <small class="muted">Diurutkan otomatis dari jarak terdekat · RS: ${esc(r.hospitalName || "Rumah Sakit")}</small>
+        </div>
+      </div>
+      <div id="ap-list" class="feed"></div>`;
+
+    paintSelectedPanel();
 
     const listEl = el.querySelector("#ap-list");
+    const stepOrder = ["PENDING", "APPROVED", "ARRIVED", "DONATING", "COMPLETED"];
     listEl.innerHTML = apps.length ? apps.map(([donorUid, a]) => {
-      const steps = ["PENDING", "APPROVED", "ARRIVED", "DONATING", "COMPLETED"];
-      const idx = steps.indexOf(a.status);
+      const idx = stepOrder.indexOf(a.status);
+      const isSelected = donorUid === selectedUid;
+      const open = donorUid === openUid;
+      const dist = Number(a.distanceKm || 0);
       return `
-      <div class="req-card applicant">
-        <div class="req-main">
-          <strong>${esc(a.donorName)} <span class="blood-pill sm ${String(a.bloodType).replace("+","pos").replace("-","neg")}">${esc(a.bloodType)}</span></strong>
-          <small class="muted">🩸 ${a.totalDonation || 0}× donor · terakhir ${esc(a.lastDonationDate || "-")} · ${esc(a.height || "-")}cm/${esc(a.weight || "-")}kg</small>
-          <small class="muted">📍 ±${Number(a.distanceKm || 0).toFixed(1)} km · mendaftar ${fmtAgo(a.applyTime)}</small>
-          <div class="stage-dots">
-            ${steps.map((s, i) => `<i class="${i <= idx ? "on" : ""}" title="${s}"></i>`).join("")}
+      <div class="req-card applicant-card ${open ? "open" : ""} ${isSelected ? "selected-donor" : ""}" data-acc="${donorUid}">
+        <button type="button" class="applicant-head" data-acc-toggle="${donorUid}">
+          <div class="req-top">
+            <strong>🩸 ${esc(a.donorName || "Pendonor")} <span class="blood-pill sm ${String(a.bloodType || "").replace("+","pos").replace("-","neg")}">${esc(a.bloodType || "-")}</span>
+              ${isSelected ? '<span class="badge badge-info">Terpilih</span>' : ""}</strong>
+            ${statusBadge(a.status || "PENDING")}
           </div>
-          ${statusBadge(a.status)}
-        </div>
-        <div class="action-row wrap">
-          ${a.status === "PENDING" ? `<button class="btn btn-sm btn-primary" data-approve="${donorUid}" data-name="${esc(a.donorName)}">Pilih Pendonor</button>` : ""}
-          <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(App.user.uid, donorUid)}">💬 Chat</a>
-          ${a.status === "ARRIVED" ? `<a class="btn btn-sm btn-primary" href="#/hospital/checkup/${donorUid}?req=${reqId}">🩺 Checkup</a>` : ""}
-          ${a.status === "DONATING" ? `<button class="btn btn-sm btn-primary" data-showqr="${donorUid}">🔳 Tampilkan QR Selesai</button>` : ""}
-        </div>
+          <div class="req-main">
+            <small class="muted">📍 ±${dist.toFixed(1)} km · 🩸 ${a.totalDonation || 0}× donor · terakhir ${esc(a.lastDonationDate || "-")}</small>
+            <div class="stage-dots">
+              ${stepOrder.map((s, i) => `<i class="${i <= idx ? "on" : ""}" title="${s}"></i>`).join("")}
+            </div>
+          </div>
+        </button>
+        <div class="applicant-detail"><div class="applicant-detail-inner"><div class="applicant-detail-body">
+          <div class="applicant-facts">
+            <div>Tinggi <b>${esc(a.height || "-")} cm</b></div>
+            <div>Berat <b>${esc(a.weight || "-")} kg</b></div>
+            <div>Donor terakhir <b>${esc(a.lastDonationDate || "-")}</b></div>
+            <div>Mendaftar <b>${fmtAgo(a.applyTime)}</b></div>
+            <div>Jarak <b>±${dist.toFixed(1)} km</b></div>
+            <div>Tiba <b>${esc(a.arriveTime || "-")}</b></div>
+          </div>
+          <div class="action-row wrap">
+            ${a.status === "PENDING" ? `<button type="button" class="btn btn-sm btn-primary" data-approve="${donorUid}" data-name="${esc(a.donorName)}">✅ Setujui</button>` : ""}
+            <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(App.user.uid, donorUid)}" data-chat>💬 Chat</a>
+            ${a.status === "DONATING" ? `<button type="button" class="btn btn-sm btn-primary" data-showqr="${donorUid}">🔳 QR Selesai</button>` : ""}
+          </div>
+        </div></div></div>
       </div>`;
     }).join("") : `<div class="empty">Belum ada pendonor yang mendaftar. Siaran aktif menunggu respons pendonor.</div>`;
 
-    // pilih pendonor
-    listEl.querySelectorAll("[data-approve]").forEach(btn => btn.onclick = async () => {
+    // Accordion: hanya satu kartu yang terbuka.
+    listEl.querySelectorAll("[data-acc-toggle]").forEach(btn => btn.onclick = (e) => {
+      e.stopPropagation();
+      const target = btn.dataset.accToggle;
+      openUid = openUid === target ? "" : target;
+      listEl.querySelectorAll(".applicant-card").forEach(card => {
+        card.classList.toggle("open", card.dataset.acc === openUid);
+      });
+    });
+    listEl.querySelectorAll("[data-chat]").forEach(link => link.addEventListener("click", e => e.stopPropagation()));
+
+    // Setujui pendonor terdekat
+    listEl.querySelectorAll("[data-approve]").forEach(btn => btn.onclick = async (ev) => {
+      ev.stopPropagation();
       const donorUid = btn.dataset.approve;
-      if (!await confirmDialog("Setujui pendonor?", `${btn.dataset.name} akan menerima tiket QR dan diminta menuju ${r.hospitalName}.`, "Pilih Pendonor")) return;
-      await db.ref("applicants/" + reqId + "/" + donorUid + "/status").set("APPROVED");
-      await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").set(donorUid);
-      // inkremen pendonor berjalan
-      const ref = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
-      const cur = (await ref.once("value")).val() || 0;
-      ref.set(cur + 1);
-      toast(`${btn.dataset.name} disetujui! Kode QR telah dikirim ke pendonor.`, "success");
+      const donorName = btn.dataset.name || (appsAll[donorUid] || {}).donorName || "Pendonor";
+      if (!await confirmDialog("Setujui pendonor?", `${donorName} akan menerima tiket QR dan diminta menuju ${r.hospitalName}.`, "Pilih Pendonor")) return;
+      btn.disabled = true;
+      try {
+        const prevSel = selectedUid;
+        if (prevSel && prevSel !== donorUid) {
+          const prevApp = appsAll[prevSel] || {};
+          if (prevApp.status === "APPROVED") {
+            await db.ref("applicants/" + reqId + "/" + prevSel + "/status").set("PENDING");
+          }
+        }
+        await db.ref("applicants/" + reqId + "/" + donorUid).update({ status: "APPROVED", approvedAt: Date.now() });
+        await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").set(donorUid);
+        if (prevSel !== donorUid) {
+          const ref = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
+          const cur = (await ref.once("value")).val() || 0;
+          ref.set(cur + 1);
+        }
+        await appendHospitalMessage(App.user.uid, App.profile.name, donorUid, donorName, reqId,
+          `✅ Rumah sakit menyetujui kesediaan Anda. Tiket QR telah diterbitkan — silakan menuju ${r.hospitalName || "rumah sakit"}.`);
+        toast(`${donorName} disetujui! Tiket QR dikirim ke pendonor.`, "success");
+      } catch (e) { toast("Gagal menyetujui: " + (e.message || e), "error"); btn.disabled = false; }
     });
 
-    // tampilkan QR penyelesaian untuk donor berstatus DONATING
-    listEl.querySelectorAll("[data-showqr]").forEach(btn => btn.onclick = () => {
+    listEl.querySelectorAll("[data-showqr]").forEach(btn => btn.onclick = (ev) => {
+      ev.stopPropagation();
       const div = document.createElement("div");
       div.innerHTML = `<p class="muted center">Minta pendonor scan QR ini setelah selesai mendonor.</p><div id="hqr-ap" class="center"></div>`;
       renderQR(div.querySelector("#hqr-ap"), HOSPITAL_QR_PREFIX + App.user.uid, 260);
       modal({ title: "🔳 QR Penyelesaian Donasi", body: div, wide: true, actions: [{ label: "Tutup", primary: true }] });
     });
-
-    // scan pendonor
-    el.querySelector("#ap-scan").onclick = () => navigate("#/hospital/scan");
 
     // batalkan siaran
     el.querySelector("#ap-cancel-broadcast").onclick = async () => {
@@ -1088,50 +1254,64 @@ registerRoute("hospital/applicants", (view, params) => {
       else if (btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Siaran"; }
     };
 
-    // pelamar terpilih + pelacakan live (ETA OSRM) — listener dilampirkan sekali
+    // Pelacakan live ETA + gating tombol scan + auto-tandai tiba.
     if (!App._trackListener) {
       App._trackListener = true;
       addRouteCleanup(() => { App._trackListener = false; });
       onNodes([
         { key: ["emergency_requests", reqId], path: "emergency_requests/" + reqId },
         { key: ["Users"], path: "Users" },
+        { key: ["applicants", reqId], path: "applicants/" + reqId },
         { key: ["available_donors"], path: "available_donors" },
       ], (root2) => {
-        const trackEl = el.querySelector("#ap-selected");
-        if (!trackEl) return;
+        latestRoot = root2;
         const r2 = (root2.emergency_requests || {})[reqId] || {};
         const selUid = r2.selectedDonorUid;
+        if (!selUid) {
+          selInfo.etaSeconds = null; selInfo.meters = null;
+          paintSelectedPanel();
+          return;
+        }
+        const app2 = (((root2.applicants || {})[reqId]) || {})[selUid] || {};
+        const alreadyArrived = ["ARRIVED", "DONATING", "COMPLETED"].includes(app2.status);
+        const now = Date.now();
+        const d = (root2.available_donors || {})[selUid];
         const hosp2 = (root2.Users || {})[r2.hospitalId] || {};
-        if (selUid) {
-          const d = (root2.available_donors || {})[selUid];
-          const etaEl = trackEl.querySelector("#sel-eta");
-          if (!trackEl.querySelector(".track-card")) {
-            trackEl.innerHTML = `<div class="card track-card"><div class="card-inner">
-              <h4>🚗 Pelamar Terpilih · Pelacakan Live</h4>
-              <p class="muted" id="sel-eta">Menghitung rute perjalanan nyata…</p>
-            </div></div>`;
-          }
-          const etaEl2 = trackEl.querySelector("#sel-eta");
-          if (d && d.lat && hosp2.lat) {
-            fetchRoute(d.lat, d.lng, hosp2.lat, hosp2.lng).then(rt => {
-              if (etaEl2) etaEl2.innerHTML = `📍 Jarak tempuh <strong>${(rt.meters / 1000).toFixed(1)} km</strong> · estimasi tiba <strong>${fmtEta(rt.seconds)}</strong>`;
-            });
-          } else if (etaEl2 && !d) {
-            etaEl2.textContent = "Menunggu lokasi pendonor aktif…";
-          }
-        } else trackEl.innerHTML = "";
+        if (!alreadyArrived && d && d.lat != null && hosp2.lat != null && now - selInfo.computedAt > 12000) {
+          selInfo.computedAt = now;
+          fetchRoute(d.lat, d.lng, hosp2.lat, hosp2.lng).then(rt => {
+            selInfo.etaSeconds = rt.seconds;
+            selInfo.meters = rt.meters;
+            paintSelectedPanel();
+            // ETA < 1 menit → anggap pendonor sudah tiba; aktifkan Scan QR.
+            if (app2.status === "APPROVED" && rt.seconds <= 60) {
+              hospitalMarkArrived(selUid, app2.donorName, app2).then(() => {
+                selInfo.etaSeconds = 0;
+                paintSelectedPanel();
+              }).catch(() => {});
+            }
+          }).catch(() => {});
+        } else if (alreadyArrived) {
+          selInfo.etaSeconds = 0;
+          selInfo.meters = 0;
+        }
+        paintSelectedPanel();
       });
     }
   });
 });
 
 // ---------------------------------------------------------------- SCAN PENDONOR
-registerRoute("hospital/scan", (view) => {
+registerRoute("hospital/scan", (view, params, query) => {
   const page = renderShell(view);
+  const fromReq = (query && query.req) || "";
+  const presetDonor = (query && query.donor) || "";
+  let routedToCheckup = false;
   page.innerHTML = `
     <div class="card"><div class="card-inner">
       <h3>📷 Scan QR Tiket Pendonor</h3>
       <p class="muted">Arahkan kamera ke QR tiket pendonor, atau ketik UID pendonor manual.</p>
+      ${fromReq ? `<div class="banner info small">📋 Scan terhubung ke siaran <b>${esc(fromReq.slice(0, 8))}…</b>${presetDonor ? " · pendonor terpilih sudah diisi otomatis." : ""}</div>` : ""}
       <video id="scan-video" class="scan-video" muted></video>
       <div class="action-row">
         <button class="btn btn-primary" id="btn-start-scan">Mulai Scan</button>
@@ -1160,6 +1340,7 @@ registerRoute("hospital/scan", (view) => {
 
   async function lookupDonor(donorUid) {
     const resEl = page.querySelector("#scan-result");
+    if (routedToCheckup) return;
     if (!donorUid) return toast("UID kosong", "error");
     try {
       const root = await readNodes([
@@ -1171,14 +1352,24 @@ registerRoute("hospital/scan", (view) => {
       if (!user) { resEl.innerHTML = `<div class="banner danger">Pendonor tidak ditemukan di sistem.</div>`; return; }
       if (user.role !== "DONOR") { resEl.innerHTML = `<div class="banner danger">Akun ini bukan pendonor.</div>`; return; }
 
-      // cari request RS ini yang punya applicant APPROVED/ARRIVED/DONATING dari donor tsb
+      // cari request RS ini yang punya applicant APPROVED/ARRIVED/DONATING dari donor tsb.
+      // Bila datang dari halaman antrean (query req), prioritaskan siaran tsb agar
+      // donor tidak tertukar dengan siaran lain milik RS yang sama.
       let myReqId = null, myApp = null;
       const apps = root.applicants || {};
-      for (const reqId in apps) {
-        const a = apps[reqId][donorUid];
-        const req = (root.emergency_requests || {})[reqId];
-        if (a && req && req.hospitalId === App.user.uid && ["APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
-          myReqId = reqId; myApp = a; break;
+      const activeStatuses = ["APPROVED", "ARRIVED", "DONATING"];
+      if (fromReq && apps[fromReq] && apps[fromReq][donorUid] &&
+          activeStatuses.includes(apps[fromReq][donorUid].status) &&
+          ((root.emergency_requests || {})[fromReq] || {}).hospitalId === App.user.uid) {
+        myReqId = fromReq; myApp = apps[fromReq][donorUid];
+      }
+      if (!myReqId) {
+        for (const reqId in apps) {
+          const a = apps[reqId][donorUid];
+          const req = (root.emergency_requests || {})[reqId];
+          if (a && req && req.hospitalId === App.user.uid && activeStatuses.includes(a.status)) {
+            myReqId = reqId; myApp = a; break;
+          }
         }
       }
 
@@ -1204,20 +1395,24 @@ registerRoute("hospital/scan", (view) => {
           // notifikasi chat otomatis (plaintext, sama dengan DonationFlowHelper)
           appendHospitalMessage(App.user.uid, App.profile.name, donorUid, user.name, myReqId,
             `✅ Kedatangan Anda dikonfirmasi pukul ${fmtTime(now)}. Silakan menuju ruang pemeriksaan.`);
-          toast("Kedatangan pendonor dikonfirmasi.", "success");
+          toast("Kedatangan pendonor dikonfirmasi. Membuka halaman Checkup…", "success");
+          routedToCheckup = true;
           navigate("#/hospital/checkup/" + donorUid + "?req=" + myReqId);
         };
-      } else if (myApp && (myApp.status === "ARRIVED" || myApp.status === "DONATING")) {
+      } else if (myApp && myApp.status === "ARRIVED") {
+        // Scan selesai → langsung lanjut ke halaman Checkup (alur mobile).
+        act.innerHTML = `<div class="banner ok">✅ Pendonor sudah tiba. Membuka halaman Checkup…</div>`;
+        routedToCheckup = true;
+        navigate("#/hospital/checkup/" + donorUid + "?req=" + myReqId);
+      } else if (myApp && myApp.status === "DONATING") {
         act.innerHTML = `<a class="btn btn-primary btn-block" href="#/hospital/checkup/${donorUid}?req=${myReqId}">🩺 Input Hasil Checkup</a>`;
-        if (myApp.status === "DONATING") {
-          act.innerHTML += `<button class="btn btn-outline btn-block" id="btn-show-qr">🔳 Tampilkan QR Penyelesaian</button>`;
-          act.querySelector("#btn-show-qr").onclick = () => {
-            const div = document.createElement("div");
-            div.innerHTML = `<p class="muted center">Minta pendonor scan QR ini setelah selesai mendonor.</p><div id="hqr" class="center"></div>`;
-            renderQR(div.querySelector("#hqr"), HOSPITAL_QR_PREFIX + App.user.uid, 240);
-            modal({ title: "QR Penyelesaian Donasi", body: div, actions: [{ label: "Tutup" }] });
-          };
-        }
+        act.innerHTML += `<button class="btn btn-outline btn-block" id="btn-show-qr">🔳 Tampilkan QR Penyelesaian</button>`;
+        act.querySelector("#btn-show-qr").onclick = () => {
+          const div = document.createElement("div");
+          div.innerHTML = `<p class="muted center">Minta pendonor scan QR ini setelah selesai mendonor.</p><div id="hqr" class="center"></div>`;
+          renderQR(div.querySelector("#hqr"), HOSPITAL_QR_PREFIX + App.user.uid, 240);
+          modal({ title: "QR Penyelesaian Donasi", body: div, actions: [{ label: "Tutup" }] });
+        };
       } else {
         // walk-in / tanpa request aktif — catat checkin offline
         act.innerHTML = `<button class="btn btn-outline btn-block" id="btn-walkin">Catat Kedatangan (Walk-in)</button>`;
@@ -1229,11 +1424,17 @@ registerRoute("hospital/scan", (view) => {
             requestId: "", arriveTime: fmtTime(now), arrivedAt: now, status: "ARRIVED",
           });
           toast("Kedatangan walk-in dicatat.", "success");
+          routedToCheckup = true;
           navigate("#/hospital/checkup/" + donorUid);
         };
       }
     } catch (e) { toast("Gagal: " + e.message, "error"); }
   }
+
+  // Dari halaman antrean: UID pendonor terpilih sudah diisi otomatis,
+  // tetapi tetap perlu scan/konfirmasi agar halaman Checkup hanya terbuka
+  // setelah QR pendonor benar-benar diproses.
+  if (presetDonor) manual.value = presetDonor;
 });
 
 // pesan otomatis RS ke chat — dienkripsi seperti pesan biasa agar konsisten
@@ -1318,7 +1519,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
           <label class="check"><input type="checkbox" id="ck-fit"> Kondisi fisik pendonor fit &amp; tidak mengonsumsi obat</label>
           <label class="field"><span>Catatan (opsional)</span><textarea class="input" id="ck-notes" rows="2"></textarea></label>
           <div class="banner" id="ck-eval"><strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom untuk mengaktifkan tombol aksi.</small></div>
-          <button type="button" class="btn btn-block btn-lg" id="ck-submit" disabled>Isi Data Checkup Lengkap</button>
+          <button type="button" class="btn btn-muted btn-block btn-lg" id="ck-submit" disabled>Isi Data Checkup Lengkap</button>
         </form>
       </div></div>`;
 
@@ -1332,7 +1533,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
     function evaluate() {
       const g = id => page.querySelector(id).value.trim();
       const vals = ["#ck-sys","#ck-dia","#ck-hb","#ck-pulse","#ck-temp","#ck-wt"].map(g);
-      if (vals.some(v => !v)) { evalEl.className = "banner warn"; evalEl.innerHTML = "<strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom pemeriksaan di atas untuk mengaktifkan tombol aksi.</small>"; submit.disabled = true; submit.className = "btn btn-block btn-lg"; submit.textContent = "Isi Data Checkup Lengkap"; return; }
+      if (vals.some(v => !v)) { evalEl.className = "banner warn"; evalEl.innerHTML = "<strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom pemeriksaan di atas untuk mengaktifkan tombol aksi.</small>"; submit.disabled = true; submit.className = "btn btn-muted btn-block btn-lg"; submit.textContent = "Isi Data Checkup Lengkap"; return; }
       const sys = +vals[0], dia = +vals[1], hb = +vals[2], pulse = +vals[3], temp = +vals[4], wt = +vals[5];
       reasons = [];
       if (sys < 110 || sys > 160 || dia < 70 || dia > 100) reasons.push(`Tekanan darah ${sys}/${dia} mmHg di luar batas normal (110–160 / 70–100 mmHg).`);
@@ -1347,7 +1548,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
         eligible = true;
         evalEl.className = "banner ok";
         evalEl.innerHTML = "<strong>✓ PENDONOR MEMENUHI SYARAT MEDIS</strong><br><small>Seluruh indikator tanda vital & hemoglobin normal. Tekan tombol saat pengambilan darah selesai.</small>";
-        submit.className = "btn btn-primary btn-block btn-lg";
+        submit.className = "btn btn-success btn-block btn-lg";
         submit.textContent = "✓ Donor Selesai · Tutup Kasus";
       } else {
         eligible = false;
@@ -1373,56 +1574,70 @@ registerRoute("hospital/checkup", (view, params, query) => {
       };
       const doSave = async () => {
         await db.ref("checkupResults/" + donorUid + "/" + now).set(record);
-        const newStatus = eligible ? "DONATING" : "NOT_ELIGIBLE";
-        if (reqId) {
-          await db.ref("applicants/" + reqId + "/" + donorUid + "/status").set(newStatus);
-          if (!eligible) {
-            const ref = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
-            const cur = (await ref.once("value")).val() || 0;
-            ref.set(Math.max(0, cur - 1));
+        if (eligible) {
+          // Tutup kasus: donor berhasil, siaran darurat ditutup dan disembunyikan.
+          if (reqId) {
+            await db.ref("applicants/" + reqId + "/" + donorUid).update({
+              status: "COMPLETED", completedAt: now,
+            });
+            const refCount = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
+            const cur = (await refCount.once("value")).val() || 0;
+            await refCount.set(Math.max(0, cur - 1));
+            await db.ref("emergency_requests/" + reqId).update({
+              status: "COMPLETED", completedAt: now, selectedDonorUid: null, donorOnWayCount: 0,
+            });
+            await db.ref("broadcast_notifications/" + reqId).remove();
           }
-        }
-        await db.ref("checkins/" + donorUid).update({ status: newStatus });
-        if (!eligible) {
+          await db.ref("checkins/" + donorUid).update({ status: "COMPLETED", completedAt: now });
+          await db.ref("donorHistory/" + donorUid).push({
+            hospitalId: uid, hospitalName: App.profile.name,
+            bloodType: donor.bloodType || (req && req.bloodType) || "-",
+            date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
+            requestId: reqId || "", status: "BERHASIL",
+          });
+          await db.ref("Users/" + donorUid).update({
+            totalDonation: (donor.totalDonation || 0) + 1,
+            lastDonationDate: fmtDate(now),
+          });
+          await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
+            "🎉 Terima kasih telah mendonorkan darah Anda! Kasus donasi dinyatakan selesai. " +
+            "Silakan istirahat, banyak minum air putih, dan konsumsi makanan bergizi. Hindari aktivitas berat selama 24 jam.");
+          toast("Donor selesai — kasus ditutup dan riwayat tercatat.", "success");
+        } else {
+          // Cari pendonor lain: keluarkan dari antrean, siaran tetap aktif.
+          if (reqId) {
+            await db.ref("applicants/" + reqId + "/" + donorUid).update({
+              status: "NOT_ELIGIBLE", notEligibleAt: now,
+              rejectionReason: reasons.join(" "),
+            });
+            const refCount = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
+            const cur = (await refCount.once("value")).val() || 0;
+            await refCount.set(Math.max(0, cur - 1));
+            await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").remove();
+          }
+          await db.ref("checkins/" + donorUid).update({
+            status: "NOT_ELIGIBLE", notEligibleAt: now, rejectionReason: reasons.join(" "),
+          });
           await db.ref("Users/" + donorUid).update({
             offlineDeferralUntil: now + 24 * 3600 * 1000,
             offlineDeferralReason: "Belum lolos pemeriksaan kesehatan pra-donor",
           });
           await db.ref("donorHistory/" + donorUid).push({
-            hospitalId: App.user.uid,
-            hospitalName: App.profile.name, bloodType: donor.bloodType || "-",
+            hospitalId: uid, hospitalName: App.profile.name,
+            bloodType: donor.bloodType || "-",
             date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
             requestId: reqId || "", status: "GAGAL",
             rejectionReason: reasons.join(" "),
           });
+          await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
+            `🙏 Mohon maaf, hasil pemeriksaan menunjukkan Anda belum dapat mendonorkan darah saat ini. ${reasons.join(" ")} Anda dapat mencoba kembali setelah 24 jam. Terima kasih atas niat baik Anda.`);
+          toast("Pendonor dikeluarkan dari antrean. Siaran tetap aktif.", "info");
         }
-        appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
-          eligible
-            ? `🩺 Hasil checkup: LOLOS. Anda dinyatakan layak mendonor. Proses pengambilan darah dimulai.`
-            : `🩺 Hasil checkup: BELUM LAYAK. ${reasons.join(" ")} Anda dapat mencoba kembali setelah 24 jam.`);
-        toast(eligible ? "Pendonor layak donor — proses donor dimulai." : "Pendonor belum layak. Diberi tangguhan 24 jam.", eligible ? "success" : "error");
-
-        // Jika lolos, tampilkan QR penyelesaian langsung tanpa perlu scan ulang.
-        if (eligible) {
-          const div = document.createElement("div");
-          div.innerHTML = `
-            <div class="banner ok" style="margin-bottom:12px">✅ Pendonor <strong>${esc(donor.name)}</strong> dinyatakan LOLOS. Tampilkan QR ini kepada pendonor setelah selesai mendonor.</div>
-            <p class="muted center">Minta pendonor scan QR ini untuk menutup sesi donasi.</p>
-            <div id="hqr-ck" class="center"></div>`;
-          renderQR(div.querySelector("#hqr-ck"), HOSPITAL_QR_PREFIX + uid, 260);
-          await modal({
-            title: "🔳 QR Penyelesaian Donasi",
-            body: div,
-            wide: true,
-            actions: [{ label: "Tutup & Kembali ke Pelamar", primary: true, value: true }],
-          });
-        }
-
-        navigate(reqId ? "#/hospital/applicants/" + reqId : "#/hospital");
+        navigate(eligible ? "#/hospital" : (reqId ? "#/hospital/applicants/" + reqId : "#/hospital"));
       };
 
       if (eligible) {
-        if (await confirmDialog("Tutup kasus donor?", "Pendonor dinyatakan layak dan proses pengambilan darah akan dimulai.", "Ya, Lanjutkan")) doSave();
+        if (await confirmDialog("Tutup kasus donor?", "Pendonor dinyatakan layak. Kasus akan ditutup, riwayat tercatat Berhasil, dan siaran darurat dihentikan.", "Ya, Tutup Kasus")) doSave();
       } else {
         if (await confirmDialog("Tandai tidak layak?", "Alasan medis:\n" + reasons.join("\n") + "\n\nPendonor akan diberitahu dan Anda kembali ke daftar antrean.", "Ya, Cari Pendonor Lain")) doSave();
       }

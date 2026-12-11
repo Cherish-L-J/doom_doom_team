@@ -630,7 +630,7 @@ function renderKycList(page, users, filter) {
           </div>
           <small class="muted">✉️ ${esc(u.email || "-")} · 📱 ${esc(u.phone || "-")}</small>
           ${isHosp
-            ? `<small class="muted">📄 No. Izin: <b>${esc(u.licenseNumber || "-")}</b> · Jam: ${esc(u.openTime || "-")}–${esc(u.closeTime || "-")}</small>`
+            ? `<small class="muted">📄 No. Izin: <b>${esc(u.licenseNumber || "-")}</b> · Jam: ${esc(normalizeTimeValue(u.openTime, "-"))}–${esc(normalizeTimeValue(u.closeTime, "-"))}</small>`
             : `<small class="muted">🩸 Gol. <b>${esc(u.bloodType || "-")}</b> · TTL: ${esc(u.birthPlace || "-")}, ${esc(u.birthDate || "-")} · ${esc(u.height || "-")}cm/${esc(u.weight || "-")}kg</small>`}
           ${fullAddr ? `<small class="muted">📍 ${esc(fullAddr)}</small>` : ""}
           <div class="kyc-status-row">

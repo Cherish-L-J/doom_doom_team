@@ -28,7 +28,7 @@ registerRoute("home", (view) => {
       <div class="chip-row" id="elig-chips"></div>
       <div class="mh-stats">
         <div class="mh-stat"><small>Total Donor</small><strong id="mh-total">${App.profile.totalDonation || 0}×</strong></div>
-        <div class="mh-stat"><small>Donor Terakhir</small><strong>${esc(App.profile.lastDonationDate || "-")}</strong></div>
+        <div class="mh-stat"><small>Donor Terakhir</small><strong id="mh-last">${esc(App.profile.lastDonationDate || "-")}</strong></div>
         <div class="mh-stat"><small>Donor Berjalan</small><strong id="mh-onway">—</strong></div>
       </div>
       <p class="elig-detail" id="elig-detail" style="display:none"></p>
@@ -62,6 +62,7 @@ registerRoute("home", (view) => {
     `;
     const detail = document.getElementById("elig-detail");
     if (!e.eligible) { detail.style.display = ""; detail.textContent = e.reason; }
+    else { detail.style.display = "none"; detail.textContent = ""; }
     return e;
   };
 
@@ -78,6 +79,9 @@ registerRoute("home", (view) => {
     { key: ["normal_broadcasts"], path: "normal_broadcasts" },
   ], (root) => {
     const elig = refreshChips(root.Users || {}, root.donorHistory || {});
+    const me = (root.Users || {})[uid] || {};
+    if (me.totalDonation != null) App.profile.totalDonation = me.totalDonation;
+    if (me.lastDonationDate) App.profile.lastDonationDate = me.lastDonationDate;
 
     // Ongoing donation (aplikasi aktif pendonor)
     let ongoing = null, ongoingReqId = null, onWayTotal = 0;
@@ -96,8 +100,14 @@ registerRoute("home", (view) => {
     if (onwayEl) onwayEl.textContent = onWayTotal;
     const totalEl = document.getElementById("mh-total");
     if (totalEl && App.profile.totalDonation != null) totalEl.textContent = App.profile.totalDonation + "×";
+    const lastEl = document.getElementById("mh-last");
+    if (lastEl) lastEl.textContent = App.profile.lastDonationDate || "-";
 
     const oc = page.querySelector("#ongoing-card");
+    const myHist = (root.donorHistory || {})[uid] || {};
+    const recentDone = Object.values(myHist)
+      .filter(h => h && String(h.status || "BERHASIL").toUpperCase() === "BERHASIL" && Date.now() - (h.timestamp || 0) < 6 * 3600 * 1000)
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0] || null;
     if (ongoing && ongoingReqId) {
       oc.style.display = "";
       oc.innerHTML = `
@@ -115,50 +125,70 @@ registerRoute("home", (view) => {
         </div>`;
     } else oc.style.display = "none";
 
-    // Feed darurat
+    // Feed darurat — siaran darurat ditampilkan ke SEMUA pendonor.
+    // Kompatibilitas golongan darah hanya memengaruhi tombol aksi di halaman detail.
     const list = Object.entries(reqs)
-      .filter(([id, r]) => r.status === "ACTIVE" && BloodCompatibility.canDonateTo(bloodType, r.bloodType))
+      .filter(([id, r]) => elig.eligible && r.status === "ACTIVE")
       .sort((a, b) => (a[1].urgencyLevel || 3) - (b[1].urgencyLevel || 3) || (b[1].timestamp || 0) - (a[1].timestamp || 0));
-    page.querySelector("#feed-count").textContent = list.length ? `${list.length} cocok dengan golongan Anda` : "";
-    feedEl.innerHTML = list.length ? list.map(([id, r]) => `
+    page.querySelector("#feed-count").textContent = list.length ? `${list.length} siaran aktif` : "";
+    feedEl.innerHTML = !elig.eligible
+      ? `<div class="empty">🚫 Siaran donasi disembunyikan sementara karena Anda belum memenuhi syarat donor.<br><small>${esc(elig.reason)}</small></div>`
+      : list.length ? list.map(([id, r]) => {
+      const compatible = BloodCompatibility.canDonateTo(bloodType, r.bloodType);
+      return `
       <a class="req-card ${r.urgency}" href="#/request/${id}">
         <div class="req-top">
-          <span class="blood-pill ${r.bloodType.replace("+", "pos").replace("-", "neg")}">${esc(r.bloodType)}</span>
+          <span class="blood-pill ${String(r.bloodType).replace("+", "pos").replace("-", "neg")}">${esc(r.bloodType)}</span>
           <span class="bags">${r.bagsNeeded} kantong</span>
         </div>
         <div class="req-main">
           <strong>${esc(r.hospitalName)}</strong>
           <small>${esc(r.locationLabel || "")}</small>
           ${urgencyBadge(r.urgency)}
+          ${compatible
+            ? '<span class="badge badge-ok">Golongan Anda kompatibel</span>'
+            : '<span class="badge badge-low">Golongan Anda tidak kompatibel</span>'}
           ${r.message ? `<p class="req-msg">${esc(r.message)}</p>` : ""}
         </div>
         <div class="req-foot">
           <small>Dibuat ${fmtAgo(r.timestamp)}</small>
-          <span class="btn btn-sm btn-outline">Lihat Detail & Bersedia Donor</span>
+          <span class="btn btn-sm btn-outline">Lihat Detail &amp; Bersedia Donor</span>
         </div>
-      </a>`).join("")
-      : `<div class="empty">🌾 Belum ada permintaan darurat yang cocok dengan golongan darah Anda. Coba lagi nanti.</div>`;
+      </a>`;
+    }).join("")
+      : `<div class="empty">🌾 Belum ada permintaan darurat aktif. Coba lagi nanti.</div>`;
 
-    // Siaran biasa (normal_broadcasts) — bisa diklik: rute & chat
+    // Siaran biasa (normal_broadcasts) — hanya tampil bila ada minimal satu
+    // golongan yang dibutuhkan RS kompatibel dengan golongan pendonor.
+    // Golongan kompatibel ditebalkan, golongan lain diredupkan.
     const nb = root.normal_broadcasts || {};
     const nbEl = page.querySelector("#normal-broadcasts");
-    const nbList = Object.entries(nb).filter(([, b]) => b.status === "ACTIVE");
+    const nbList = Object.entries(nb)
+      .filter(([, b]) => elig.eligible && b.status === "ACTIVE")
+      .map(([id, b]) => {
+        const needed = BLOOD_TYPES.filter(t => (b.needs || {})[t]);
+        const match = BloodCompatibility.hospitalNeedsDonor(bloodType, needed);
+        return { id, b, needed, match };
+      })
+      .filter(x => x.match && x.needed.length);
     nbEl.innerHTML = nbList.length ? `
       <section>
         <div class="section-head"><h3>🏥 Butuh Stok Darah Rutin</h3></div>
         <div class="grid2-cards">
-          ${nbList.map(([id, b]) => {
-            const needed = BLOOD_TYPES.filter(t => (b.needs || {})[t]);
-            const match = BloodCompatibility.hospitalNeedsDonor(bloodType, needed);
-            return `<div class="card nb-card ${match ? "match" : ""}">
+          ${nbList.map(({ id, b, needed }) => {
+            const hospitalId = b.hospitalId || id;
+            return `<div class="card nb-card match">
               <div class="card-inner">
                 <strong>${esc(b.hospitalName)}</strong>
                 <small class="muted">${esc(b.locationLabel || "")}</small>
-                <div class="chip-row">${needed.map(t => `<span class="blood-pill sm ${t.replace("+","pos").replace("-","neg")}">${t}</span>`).join("")}</div>
-                ${match ? '<span class="badge badge-ok">Golongan Anda cocok</span>' : '<span class="muted">Golongan Anda belum dibutuhkan</span>'}
+                <div class="chip-row">${needed.map(t => {
+                  const on = BloodCompatibility.canDonateTo(bloodType, t);
+                  return `<span class="blood-pill sm ${t.replace("+","pos").replace("-","neg")} ${on ? "relevant" : "dim"}">${t}</span>`;
+                }).join("")}</div>
+                <span class="badge badge-ok">Golongan Anda dibutuhkan</span>
                 <div class="action-row">
-                  <a class="btn btn-sm btn-outline" href="#/map?hospital=${esc(b.hospitalId || id)}">🗺️ Rute ke RS</a>
-                  <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(uid, b.hospitalId || id)}">💬 Chat RS</a>
+                  <a class="btn btn-sm btn-outline" href="#/map?hospital=${esc(hospitalId)}">🗺️ Rute</a>
+                  <a class="btn btn-sm btn-outline" href="#/chat/${roomIdFor(uid, hospitalId)}">💬 Chat</a>
                 </div>
               </div>
             </div>`;
@@ -213,17 +243,37 @@ registerRoute("request", (view, params) => {
       });
 
       const actionEl = el.querySelector("#rd-action");
+      const myBlood = App.profile.bloodType || "";
+      const compatible = BloodCompatibility.canDonateTo(myBlood, r.bloodType);
+      const shareUrl = absoluteAppUrl("#/broadcast/emergency/" + encodeURIComponent(reqId));
+      const shareBtn = `<button type="button" class="btn btn-outline" id="rd-share">📤 Bagikan</button>`;
+      const backBtn = `<a class="btn btn-outline" href="#/home">← Kembali</a>`;
       if (mine) {
-        actionEl.innerHTML = `<p></p><div class="action-row">
+        actionEl.innerHTML = `<p></p><div class="action-row wrap">
           <span class="badge badge-info">Anda sudah mendaftar</span>
           <a class="btn btn-primary" href="${mine.status === "APPROVED" ? `#/ticket/${reqId}` : `#/waiting/${reqId}`}">Buka Status Donasi</a>
+          ${shareBtn}${backBtn}
         </div>`;
       } else if (r.status !== "ACTIVE") {
-        actionEl.innerHTML = `<div class="empty">Permintaan ini sudah ${esc(r.status)}.</div>`;
+        actionEl.innerHTML = `<div class="empty">Permintaan ini sudah ${esc(r.status)}.</div>
+          <div class="action-row wrap">${shareBtn}${backBtn}</div>`;
+      } else if (!compatible) {
+        actionEl.innerHTML = `<div class="banner warn small">Golongan darah Anda (${esc(myBlood || "-")}) tidak kompatibel dengan kebutuhan ${esc(r.bloodType)}. Anda tetap dapat membagikan siaran ini.</div>
+          <div class="action-row wrap">${shareBtn}${backBtn}</div>`;
       } else {
-        actionEl.innerHTML = `<button class="btn btn-primary btn-block btn-lg" id="btn-apply">🩸 Saya Bersedia Donor</button>`;
+        actionEl.innerHTML = `<div class="action-row wrap">
+          <button class="btn btn-primary" id="btn-apply">🩸 Saya Bersedia Donor</button>
+          ${shareBtn}${backBtn}
+        </div>`;
         actionEl.querySelector("#btn-apply").onclick = () => applyToRequest(reqId, r);
       }
+      const share = actionEl.querySelector("#rd-share");
+      if (share) share.onclick = () => shareLinkWithFeedback({
+        url: shareUrl,
+        title: `Permintaan darah ${r.bloodType} — ${r.hospitalName || "Rumah Sakit"}`,
+        text: `Butuh ${r.bagsNeeded || 1} kantong darah ${r.bloodType} di ${r.hospitalName || "rumah sakit"}.`,
+        successMessage: "Tautan siaran darurat dibagikan.",
+      });
     });
   });
 });
@@ -321,6 +371,7 @@ registerRoute("waiting", (view, params) => {
     page.querySelector("#w-hosp").textContent = a.hospitalName || "Rumah Sakit";
     page.querySelector("#w-status").innerHTML = statusBadge(a.status);
     if (a.status === "APPROVED") { toast("Anda disetujui! Tiket QR telah diterbitkan.", "success"); navigate("#/ticket/" + reqId); }
+    if (a.status === "NOT_ELIGIBLE") { toast("Mohon maaf, Anda belum dapat mendonorkan darah saat ini.", "error"); navigate("#/checkin"); }
     if (a.status === "REJECTED" || a.status === "CANCELLED") { toast("Pendaftaran ditutup.", "error"); navigate("#/home"); }
   });
 });
@@ -334,7 +385,13 @@ registerRoute("ticket", (view, params) => {
 
   onValue(db.ref("applicants/" + reqId + "/" + uid), (snap) => {
     const a = snap.val();
-    if (!a || (a.status !== "APPROVED" && a.status !== "ARRIVED" && a.status !== "DONATING")) {
+    if (!a) {
+      el.innerHTML = `<div class="card"><div class="card-inner">Tiket tidak aktif. <a href="#/home">Kembali ke beranda</a></div></div>`;
+      return;
+    }
+    if (a.status === "COMPLETED") { toast("🎉 Donasi selesai. Terima kasih!", "success"); navigate("#/result/" + reqId); return; }
+    if (a.status === "NOT_ELIGIBLE") { toast("Mohon maaf, Anda belum dapat mendonorkan darah saat ini.", "error"); navigate("#/checkin"); return; }
+    if (a.status !== "APPROVED" && a.status !== "ARRIVED" && a.status !== "DONATING") {
       el.innerHTML = `<div class="card"><div class="card-inner">Tiket tidak aktif. <a href="#/home">Kembali ke beranda</a></div></div>`;
       return;
     }
@@ -351,9 +408,14 @@ registerRoute("ticket", (view, params) => {
         <div class="ticket-qr" id="qr"></div>
         <p class="muted center tap-copy" id="uid-line" title="Ketuk untuk salin">UID: ${uid} (ketuk salin)</p>
         <p class="muted center">Dikonfirmasi · ${fmtTime(a.applyTime || Date.now())}</p>
+        <div class="rundown">
+          <span class="rundown-step done"><i>✓</i>Tiket Terbit</span><span class="rundown-sep">→</span>
+          <span class="rundown-step ${a.status === "ARRIVED" || a.status === "DONATING" ? "done" : ""}"><i>${a.status === "ARRIVED" || a.status === "DONATING" ? "✓" : "2"}</i>Menunggu Kehadiran</span><span class="rundown-sep">→</span>
+          <span class="rundown-step ${a.status === "DONATING" ? "done" : ""}"><i>${a.status === "DONATING" ? "✓" : "3"}</i>Verifikasi</span>
+        </div>
         <div class="action-row wrap">
-          <a class="btn btn-outline" href="${a.hospitalId ? `#/map?hospital=${a.hospitalId}` : "#/map"}" id="tk-route">🗺️ Rute ke RS</a>
-          <a class="btn btn-outline" id="tk-chat" href="${a.hospitalId ? `#/chat/${roomIdFor(uid, a.hospitalId)}` : "#/chat"}">💬 Chat RS</a>
+          <a class="btn btn-outline" href="${a.hospitalId ? `#/map?hospital=${a.hospitalId}` : "#/map"}" id="tk-route">🗺️ Rute</a>
+          <a class="btn btn-outline" id="tk-chat" href="${a.hospitalId ? `#/chat/${roomIdFor(uid, a.hospitalId)}` : "#/chat"}">💬 Hubungi</a>
           <button class="btn btn-danger" id="tk-cancel">Batalkan Kehadiran</button>
         </div>
         <div id="tk-stage"></div>
@@ -424,7 +486,7 @@ registerRoute("checkin", (view) => {
     el.innerHTML = `
       <div class="card"><div class="card-inner">
         <h3>Proses Donor · ${esc(hospitalName)}</h3>
-        ${st === "NOT_ELIGIBLE" ? `<div class="banner danger">✕ Maaf, Anda belum memenuhi syarat medis donor.<br><small>${esc((checkin && checkin.rejectionReason) || "Silakan coba kembali setelah kondisi membaik.")}</small></div><a class="btn btn-outline" href="#/history">Lihat riwayat</a>` : ""}
+        ${st === "NOT_ELIGIBLE" ? `<div class="banner danger">🙏 Mohon maaf, berdasarkan pemeriksaan kesehatan Anda belum dapat mendonorkan darah saat ini.<br><small>${esc((checkin && checkin.rejectionReason) || (applicant && applicant.rejectionReason) || "Silakan istirahat dan coba kembali setelah kondisi membaik.")}</small><br><small>Anda dapat mendaftar kembali setelah 24 jam.</small></div><a class="btn btn-outline" href="#/history">Lihat riwayat</a>` : ""}
         ${st === "COMPLETED" ? `<div class="banner ok">🎉 Terima kasih! Donasi Anda berhasil tercatat.</div><a class="btn btn-primary" href="#/result/${reqId || ""}">Lihat Hasil Donasi</a>` : ""}
         ${st === "ARRIVED" || st === "DONATING" ? `
           <ol class="stage-list">
@@ -569,13 +631,15 @@ registerRoute("result", (view, params) => {
     const hist = snap.val() || {};
     const entries = Object.values(hist).filter(h => !reqId || h.requestId === reqId);
     const latest = entries.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
-    const success = !!latest && (!latest.status || String(latest.status).toUpperCase() === "BERHASIL");
+    const latestStatus = String((latest && latest.status) || "BERHASIL").toUpperCase();
+    const success = !!latest && (latestStatus === "BERHASIL" || latestStatus === "COMPLETED");
+    const failed = !!latest && (latestStatus === "GAGAL" || latestStatus === "NOT_ELIGIBLE" || latestStatus === "REJECTED");
     page.innerHTML = `
       <div class="card certificate">
         <div class="card-inner center">
-          <div class="cert-icon">${success ? "🎉" : "ℹ️"}</div>
-          <h2>${success ? "Terima Kasih, Pahlawan!" : "Sesi Donasi Ditutup"}</h2>
-          <p class="muted">${success ? "Donasi darah Anda berhasil dan telah tercatat." : (latest && latest.rejectionReason ? esc(latest.rejectionReason) : "")}</p>
+          <div class="cert-icon">${success ? "🎉" : failed ? "🙏" : "ℹ️"}</div>
+          <h2>${success ? "Terima Kasih, Pahlawan!" : failed ? "Mohon Maaf, Belum Bisa Donor" : "Sesi Donasi Ditutup"}</h2>
+          <p class="muted">${success ? "Donasi darah Anda berhasil dan telah tercatat." : failed ? (latest && latest.rejectionReason ? esc(latest.rejectionReason) : "Anda belum memenuhi syarat medis untuk donor saat ini.") : (latest && latest.rejectionReason ? esc(latest.rejectionReason) : "")}</p>
           ${latest ? `
           <div class="cert-grid">
             <div><small>Rumah Sakit</small><strong>${esc(latest.hospitalName || "-")}</strong></div>
@@ -583,6 +647,14 @@ registerRoute("result", (view, params) => {
             <div><small>Jam Kedatangan</small><strong>${esc(latest.arriveTime || "-")}</strong></div>
             <div><small>Golongan</small><strong>${esc(latest.bloodType || "-")}</strong></div>
           </div>` : ""}
+          ${success ? `<div class="banner ok" style="text-align:left">
+            <strong>Tips perawatan setelah donor:</strong><br>
+            • Istirahat cukup dan hindari aktivitas berat selama 24 jam.<br>
+            • Perbanyak minum air putih dan makan makanan bergizi (zat besi).<br>
+            • Jangan merokok dan hindari alkohol sementara waktu.<br>
+            • Jika merasa pusing, segera duduk atau berbaring dan hubungi petugas RS.
+          </div>` : ""}
+          ${failed ? `<p class="muted small">Anda dapat mencoba mendaftar kembali setelah 24 jam. Terima kasih atas niat baik Anda.</p>` : ""}
           <div class="action-row center">
             <a class="btn btn-primary" href="#/history">Lihat Riwayat</a>
             <a class="btn btn-outline" href="#/home">Beranda</a>
@@ -603,33 +675,23 @@ registerRoute("history", (view) => {
 
   onNodes([
     { key: ["donorHistory", uid], path: "donorHistory/" + uid },
-    { key: ["applicants"], path: "applicants" },
   ], (root) => {
     const hist = (root.donorHistory || {})[uid] || {};
-    const applicants = root.applicants || {};
-    const inProgress = [];
-    for (const reqId in applicants) {
-      const a = applicants[reqId][uid];
-      if (a && ["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(a.status)) {
-        inProgress.push({ key: "req-" + reqId, v: { hospitalName: a.hospitalName, bloodType: a.bloodType, date: fmtDate(a.applyTime), arriveTime: "-", timestamp: a.applyTime, status: "PENDING", inProgress: true, requestId: reqId } });
-      }
-    }
+    // Riwayat hanya memuat status final: Berhasil, Dibatalkan, Tidak Layak / Gagal.
     const items = Object.entries(hist)
       .map(([k, v]) => ({ key: k, v }))
-      .concat(inProgress)
       .sort((a, b) => (b.v.timestamp || 0) - (a.v.timestamp || 0));
 
     page.querySelector("#hist-list").innerHTML = items.length ? items.map(({ key, v }) => `
       <div class="req-card hist">
         <div class="req-top">
           <strong>${esc(v.hospitalName || "-")}</strong>
-          ${v.inProgress ? statusBadge("PENDING") : statusBadge(v.status || "BERHASIL")}
+          ${statusBadge(v.status || "BERHASIL")}
         </div>
         <div class="req-main">
           <small class="muted">${esc(v.date || "-")} · ${esc(v.arriveTime || "-")} · Gol. ${esc(v.bloodType || "-")}</small>
           ${v.rejectionReason ? `<p class="req-msg danger">${esc(v.rejectionReason)}</p>` : ""}
         </div>
-        ${v.inProgress ? `<a class="btn btn-sm btn-outline" href="#/ticket/${v.requestId}">Buka</a>` : ""}
       </div>`).join("")
       : `<div class="empty">Belum ada riwayat donasi. Donasi pertama Anda menanti! 🩸</div>`;
   });
@@ -719,7 +781,7 @@ function fullProfileAddress(p) {
 
 function renderProfileFields(page, p, role) {
   const fields = role === "HOSPITAL"
-    ? [["Nama RS", p.name], ["Telepon", p.phone], ["Jam Operasional", `${p.openTime || "-"} – ${p.closeTime || "-"}`],
+    ? [["Nama RS", p.name], ["Telepon", p.phone], ["Jam Operasional", `${normalizeTimeValue(p.openTime, "-")} – ${normalizeTimeValue(p.closeTime, "-")}`],
        ["Alamat", [p.addressStreet, `RT ${p.addressRt || "-"}/RW ${p.addressRw || "-"}`, p.addressVillage, p.addressDistrict, p.addressCity, p.addressPostal].filter(Boolean).join(", ")],
        ["No. Izin", p.licenseNumber || "-"]]
     : role === "ADMIN"
@@ -752,10 +814,10 @@ function renderEditProfile(page, role) {
           <input class="input" id="e-name" value="${esc(p.name || "")}" placeholder="contoh: Budi Santoso" required></label>
         <label class="field"><span>No. Telepon${role === "ADMIN" ? " (opsional)" : ""}</span>
           <div class="phone-wrap">
-            <select class="input ccode" id="e-cc">${countryCodeOptionsHTML(cc)}</select>
+            ${countryCodeControlHTML("e-cc", cc)}
             <input class="input" id="e-phone" value="${esc(phoneLocal)}" placeholder="contoh: 812 3456 7890" ${role === "ADMIN" ? "" : "required"}>
           </div>
-          <small class="hint">Ketik tanpa awalan 0 / +62</small>
+          <small class="hint">Pilih kode negara, lalu ketik nomor tanpa awalan 0 / kode negara</small>
         </label>
         ${role === "DONOR" ? `
           <div class="grid2">
@@ -766,8 +828,8 @@ function renderEditProfile(page, role) {
           </div>` : ""}
         ${role === "HOSPITAL" ? `
           <div class="grid2">
-            <label class="field"><span>Jam Buka</span><input class="input" id="e-open" type="time" value="${esc(p.openTime || "08:00")}"></label>
-            <label class="field"><span>Jam Tutup</span><input class="input" id="e-close" type="time" value="${esc(p.closeTime || "21:00")}"></label>
+            <label class="field"><span>Jam Buka</span><input class="input" id="e-open" type="time" value="${esc(normalizeTimeValue(p.openTime, "08:00"))}"></label>
+            <label class="field"><span>Jam Tutup</span><input class="input" id="e-close" type="time" value="${esc(normalizeTimeValue(p.closeTime, "21:00"))}"></label>
           </div>` : ""}
         <div class="grid2">
           <label class="field"><span>Provinsi</span>
@@ -797,6 +859,7 @@ function renderEditProfile(page, role) {
     </div></div>`;
 
   const form = area.querySelector("#ef");
+  bindCountryCodeControls(area);
   bindCleanInput(form.querySelector("#e-name"), cleanDisplayName);
   bindCleanInput(form.querySelector("#e-phone"), sanitizePhoneTyping);
   ["#e-province", "#e-city", "#e-district", "#e-village"].forEach(sel => {
@@ -812,14 +875,18 @@ function renderEditProfile(page, role) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const g = id => form.querySelector(id).value.trim();
-    const localPhone = phoneLocalPart(g("#e-phone"));
+    const cc = form.querySelector("#e-cc").value;
+    const localPhone = phoneLocalPart(g("#e-phone"), cc);
     if (localPhone) {
       if (!/^\d{8,13}$/.test(localPhone)) return toast("Nomor telepon tidak valid", "error");
     } else if (role !== "ADMIN") {
       return toast("Nomor telepon wajib diisi", "error");
     }
     if (role === "HOSPITAL") {
-      const hoursError = operatingHoursError(g("#e-open"), g("#e-close"));
+      const openTime = normalizeTimeValue(g("#e-open"));
+      const closeTime = normalizeTimeValue(g("#e-close"));
+      if (!openTime || !closeTime) return toast("Jam buka dan jam tutup wajib diisi (format 24 jam).", "error");
+      const hoursError = operatingHoursError(openTime, closeTime);
       if (hoursError) return toast(hoursError, "error");
     }
     const regionValues = {
@@ -841,9 +908,12 @@ function renderEditProfile(page, role) {
       addressProvince: cleanRegionName(g("#e-province")),
       addressPostal: g("#e-postal"),
     };
-    if (localPhone) updates.phone = form.querySelector("#e-cc").value + localPhone;
+    if (localPhone) updates.phone = cc + localPhone;
     if (role === "DONOR") { updates.height = g("#e-height"); updates.weight = g("#e-weight"); }
-    if (role === "HOSPITAL") { updates.openTime = g("#e-open"); updates.closeTime = g("#e-close"); }
+    if (role === "HOSPITAL") {
+      updates.openTime = normalizeTimeValue(g("#e-open"));
+      updates.closeTime = normalizeTimeValue(g("#e-close"));
+    }
     try {
       await db.ref("Users/" + App.user.uid).update(updates);
       App.profile = { ...(App.profile || {}), ...updates };
