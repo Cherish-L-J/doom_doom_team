@@ -330,6 +330,30 @@ function cleanDisplayName(value) {
     .replace(/^\s+/, "");
 }
 
+// Tempat lahir memakai nama wilayah resmi agar data pendonor konsisten.
+// Contoh: "Jakarta" / "Jakarta Selatan" → "DKI Jakarta".
+function normalizeBirthPlace(value) {
+  const clean = cleanRegionName(value).replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const aliases = {
+    "jakarta": "DKI Jakarta",
+    "dki": "DKI Jakarta",
+    "dki jakarta": "DKI Jakarta",
+    "jakarta raya": "DKI Jakarta",
+    "jakarta pusat": "DKI Jakarta",
+    "jakarta utara": "DKI Jakarta",
+    "jakarta barat": "DKI Jakarta",
+    "jakarta timur": "DKI Jakarta",
+    "jakarta selatan": "DKI Jakarta",
+    "yogyakarta": "DI Yogyakarta",
+    "jogja": "DI Yogyakarta",
+    "jogjakarta": "DI Yogyakarta",
+    "di yogyakarta": "DI Yogyakarta",
+  };
+  const key = clean.toLowerCase().replace(/[.\-]/g, " ").replace(/\s+/g, " ").trim();
+  return aliases[key] || clean;
+}
+
 // "HH:MM" → menit sejak tengah malam. Mengembalikan null untuk format tidak valid.
 function timeToMinutes(value) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
@@ -742,6 +766,36 @@ function bindTimePicker(input) {
   };
   input.addEventListener("click", openPicker);
   input.addEventListener("focus", openPicker);
+}
+
+// Tanggal (yyyy-mm-dd) untuk N tahun lalu, dihitung dari hari ini.
+function dateYearsAgo(years) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setFullYear(d.getFullYear() - (Number(years) || 0));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// Buka date picker saat area input diklik (bukan hanya ikon kalender).
+function bindDatePicker(input) {
+  if (!input) return;
+  input.classList.add("date-input");
+  let lastOpen = 0;
+  const openPicker = () => {
+    const now = Date.now();
+    if (now - lastOpen < 250) return;
+    lastOpen = now;
+    try {
+      if (typeof input.showPicker === "function") input.showPicker();
+    } catch (e) { /* picker bawaan browser tetap bisa dipakai lewat ikon kalender */ }
+  };
+  input.addEventListener("click", openPicker);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openPicker();
+    }
+  });
 }
 
 // ---------------------------------------------------------------- Data wilayah bertingkat

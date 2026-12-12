@@ -1,0 +1,41 @@
+/* Ikon SVG pengganti emoji — ukuran mengikuti font di sekitarnya. */
+.icon {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.125em;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -0.125em;
+  line-height: 1;
+}
+
+/* Aksen warna untuk ikon yang sebelumnya berupa emoji berwarna. */
+.icon-blood { color: var(--primary, #d62839); }
+
+/* Di atas latar berwarna, ikon mengikuti warna teks agar tetap terlihat. */
+.btn-primary .icon-blood,
+.btn-danger .icon-blood,
+.badge .icon-blood,
+.blood-pill .icon-blood { color: inherit; }
+
+/* Saat ikon menjadi isi utama sebuah badge bulat, jangan ikut turun. */
+.brand-drop .icon,
+.choice-icon .icon,
+.cert-icon .icon,
+.mh-avatar .icon,
+.attach-opt .icon,
+.doc-msg-icon .icon,
+.chat-icon-btn .icon,
+.voice-play-btn .icon,
+.tts-btn .icon,
+.msg-edit .icon,
+.msg-del .icon {
+  vertical-align: middle;
+}
