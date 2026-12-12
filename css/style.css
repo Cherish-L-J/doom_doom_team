@@ -567,7 +567,7 @@ textarea.input { resize: vertical; }
 .cc-select.open .cc-trigger { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(211, 47, 47, .12); }
 .cc-menu {
   position: absolute; z-index: 80; top: calc(100% + 4px); left: 0;
-  width: min(280px, 82vw); max-height: 290px; overflow-y: auto;
+  width: min(320px, 88vw); max-height: 290px; overflow-y: auto;
   background: #fff; color: var(--ink); border: 1px solid var(--line);
   border-radius: 12px; box-shadow: 0 12px 36px rgba(20,20,30,.18); padding: 5px;
 }
@@ -579,7 +579,15 @@ textarea.input { resize: vertical; }
 }
 .cc-option:hover, .cc-option.selected { background: var(--primary-soft); color: var(--urgent); }
 .cc-option b { font-size: .74rem; white-space: nowrap; opacity: .8; }
-.cc-option span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-option-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.cc-option .cc-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-flag {
+  display: inline-block; flex: 0 0 auto; width: 24px; height: 18px;
+  object-fit: cover; border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(20, 20, 30, .12);
+  vertical-align: middle; background: #e5e7eb;
+}
+.cc-flag-fallback { display: inline-flex; align-items: center; justify-content: center; font-size: 1rem; box-shadow: none; background: transparent; }
 .input.sm { width: 72px; padding: 6px 8px; font-size: .8rem; }
 
 /* Hero beranda pendonor (gaya mobile app) */

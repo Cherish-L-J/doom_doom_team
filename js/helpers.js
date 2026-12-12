@@ -330,28 +330,25 @@ function cleanDisplayName(value) {
     .replace(/^\s+/, "");
 }
 
-// Tempat lahir memakai nama wilayah resmi agar data pendonor konsisten.
-// Contoh: "Jakarta" / "Jakarta Selatan" → "DKI Jakarta".
+// Tempat lahir memakai nama provinsi resmi agar data pendonor konsisten.
+// Contoh: "Jakarta" / "jabar" / "jogja" → "DKI Jakarta" / "Jawa Barat" / "DI Yogyakarta".
+function provinceKey(value) {
+  return cleanRegionName(value)
+    .toLowerCase()
+    .replace(/[.\-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function canonicalProvince(value) {
+  const key = provinceKey(value);
+  if (!key) return "";
+  if (PROVINCE_ALIASES[key]) return PROVINCE_ALIASES[key];
+  return ID_PROVINCES.find(p => provinceKey(p) === key) || "";
+}
 function normalizeBirthPlace(value) {
   const clean = cleanRegionName(value).replace(/\s+/g, " ").trim();
   if (!clean) return "";
-  const aliases = {
-    "jakarta": "DKI Jakarta",
-    "dki": "DKI Jakarta",
-    "dki jakarta": "DKI Jakarta",
-    "jakarta raya": "DKI Jakarta",
-    "jakarta pusat": "DKI Jakarta",
-    "jakarta utara": "DKI Jakarta",
-    "jakarta barat": "DKI Jakarta",
-    "jakarta timur": "DKI Jakarta",
-    "jakarta selatan": "DKI Jakarta",
-    "yogyakarta": "DI Yogyakarta",
-    "jogja": "DI Yogyakarta",
-    "jogjakarta": "DI Yogyakarta",
-    "di yogyakarta": "DI Yogyakarta",
-  };
-  const key = clean.toLowerCase().replace(/[.\-]/g, " ").replace(/\s+/g, " ").trim();
-  return aliases[key] || clean;
+  return canonicalProvince(clean) || clean;
 }
 
 // "HH:MM" → menit sejak tengah malam. Mengembalikan null untuk format tidak valid.
@@ -626,7 +623,96 @@ function fmtEta(seconds) {
 
 // ---------------------------------------------------------------- Komponen form
 // Daftar provinsi & kota besar (untuk datalist autocomplete alamat / tempat lahir)
-const ID_PROVINCES = ["Aceh","Sumatera Utara","Sumatera Barat","Riau","Kepulauan Riau","Jambi","Sumatera Selatan","Bengkulu","Lampung","Kepulauan Bangka Belitung","DKI Jakarta","Jawa Barat","Jawa Tengah","DI Yogyakarta","Jawa Timur","Banten","Bali","Nusa Tenggara Barat","Nusa Tenggara Timur","Kalimantan Barat","Kalimantan Tengah","Kalimantan Selatan","Kalimantan Timur","Kalimantan Utara","Sulawesi Utara","Gorontalo","Sulawesi Tengah","Sulawesi Barat","Sulawesi Selatan","Sulawesi Tenggara","Maluku","Maluku Utara","Papua","Papua Barat"];
+const ID_PROVINCES = ["Aceh","Sumatera Utara","Sumatera Barat","Riau","Kepulauan Riau","Jambi","Sumatera Selatan","Bengkulu","Lampung","Kepulauan Bangka Belitung","DKI Jakarta","Jawa Barat","Jawa Tengah","DI Yogyakarta","Jawa Timur","Banten","Bali","Nusa Tenggara Barat","Nusa Tenggara Timur","Kalimantan Barat","Kalimantan Tengah","Kalimantan Selatan","Kalimantan Timur","Kalimantan Utara","Sulawesi Utara","Gorontalo","Sulawesi Tengah","Sulawesi Barat","Sulawesi Selatan","Sulawesi Tenggara","Maluku","Maluku Utara","Papua","Papua Barat","Papua Selatan","Papua Tengah","Papua Pegunungan","Papua Barat Daya"];
+
+// Singkatan / penulisan umum yang harus dipetakan ke 38 provinsi baku.
+const PROVINCE_ALIASES = {
+  "nad": "Aceh",
+  "nanggroe aceh darussalam": "Aceh",
+  "sumut": "Sumatera Utara",
+  "sumatra utara": "Sumatera Utara",
+  "north sumatra": "Sumatera Utara",
+  "sumbar": "Sumatera Barat",
+  "sumatra barat": "Sumatera Barat",
+  "west sumatra": "Sumatera Barat",
+  "kepri": "Kepulauan Riau",
+  "kep riau": "Kepulauan Riau",
+  "kepulauan riau": "Kepulauan Riau",
+  "riau islands": "Kepulauan Riau",
+  "sumsel": "Sumatera Selatan",
+  "sumatra selatan": "Sumatera Selatan",
+  "south sumatra": "Sumatera Selatan",
+  "babel": "Kepulauan Bangka Belitung",
+  "bangka belitung": "Kepulauan Bangka Belitung",
+  "kep babel": "Kepulauan Bangka Belitung",
+  "kep bangka belitung": "Kepulauan Bangka Belitung",
+  "kepulauan bangka belitung": "Kepulauan Bangka Belitung",
+  "jakarta": "DKI Jakarta",
+  "dki": "DKI Jakarta",
+  "dki jakarta": "DKI Jakarta",
+  "jakarta raya": "DKI Jakarta",
+  "jakarta pusat": "DKI Jakarta",
+  "jakarta utara": "DKI Jakarta",
+  "jakarta barat": "DKI Jakarta",
+  "jakarta timur": "DKI Jakarta",
+  "jakarta selatan": "DKI Jakarta",
+  "jabar": "Jawa Barat",
+  "jawa barat": "Jawa Barat",
+  "west java": "Jawa Barat",
+  "jateng": "Jawa Tengah",
+  "jawa tengah": "Jawa Tengah",
+  "central java": "Jawa Tengah",
+  "diy": "DI Yogyakarta",
+  "yogyakarta": "DI Yogyakarta",
+  "jogja": "DI Yogyakarta",
+  "jogjakarta": "DI Yogyakarta",
+  "yogya": "DI Yogyakarta",
+  "di yogyakarta": "DI Yogyakarta",
+  "d i yogyakarta": "DI Yogyakarta",
+  "d i y": "DI Yogyakarta",
+  "jatim": "Jawa Timur",
+  "jawa timur": "Jawa Timur",
+  "east java": "Jawa Timur",
+  "ntb": "Nusa Tenggara Barat",
+  "nusa tenggara barat": "Nusa Tenggara Barat",
+  "ntt": "Nusa Tenggara Timur",
+  "nusa tenggara timur": "Nusa Tenggara Timur",
+  "kalbar": "Kalimantan Barat",
+  "kalimantan barat": "Kalimantan Barat",
+  "kalteng": "Kalimantan Tengah",
+  "kalimantan tengah": "Kalimantan Tengah",
+  "kalsel": "Kalimantan Selatan",
+  "kalimantan selatan": "Kalimantan Selatan",
+  "kaltim": "Kalimantan Timur",
+  "kalimantan timur": "Kalimantan Timur",
+  "kaltara": "Kalimantan Utara",
+  "kalimantan utara": "Kalimantan Utara",
+  "sulut": "Sulawesi Utara",
+  "sulawesi utara": "Sulawesi Utara",
+  "sulteng": "Sulawesi Tengah",
+  "sulawesi tengah": "Sulawesi Tengah",
+  "sulbar": "Sulawesi Barat",
+  "sulawesi barat": "Sulawesi Barat",
+  "sulsel": "Sulawesi Selatan",
+  "sulawesi selatan": "Sulawesi Selatan",
+  "sultra": "Sulawesi Tenggara",
+  "sulawesi tenggara": "Sulawesi Tenggara",
+  "malut": "Maluku Utara",
+  "maluku utara": "Maluku Utara",
+  "pabar": "Papua Barat",
+  "papua barat": "Papua Barat",
+  "west papua": "Papua Barat",
+  "papsel": "Papua Selatan",
+  "papua selatan": "Papua Selatan",
+  "papteng": "Papua Tengah",
+  "papua tengah": "Papua Tengah",
+  "papua pegunungan": "Papua Pegunungan",
+  "pegunungan papua": "Papua Pegunungan",
+  "pbd": "Papua Barat Daya",
+  "pbarat daya": "Papua Barat Daya",
+  "papua barat daya": "Papua Barat Daya",
+  "southwest papua": "Papua Barat Daya",
+};
 const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semarang","Solo","Magelang","Yogyakarta","Surabaya","Malang","Sidoarjo","Gresik","Kediri","Serang","Tangerang","Tangerang Selatan","Cilegon","Denpasar","Mataram","Kupang","Pontianak","Palangka Raya","Banjarmasin","Samarinda","Balikpapan","Tarakan","Makassar","Parepare","Palu","Manado","Gorontalo","Mamuju","Kendari","Ambon","Ternate","Jayapura","Sorong","Banda Aceh","Medan","Padang","Pekanbaru","Batam","Tanjung Pinang","Jambi","Palembang","Lubuklinggau","Bengkulu","Bandar Lampung","Metro","Pangkalpinang","Cirebon","Sukabumi","Tasikmalaya","Purwokerto","Cilacap","Klaten","Salatiga","Madiun","Jember","Probolinggo","Batang","Tegal"];
 
 // Kode negara yang umum dipakai. Nilai disimpan apa adanya (mis. "+62") agar
@@ -634,37 +720,37 @@ const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semara
 // Daftar ini dipakai oleh dropdown kustom: saat menu terbuka tampil nama negara
 // + kode, sedangkan tombol tertutup hanya menampilkan kodenya agar ringkas.
 const COUNTRY_CODES = [
-  ["+62", "Indonesia (+62)"],
-  ["+60", "Malaysia (+60)"],
-  ["+65", "Singapura (+65)"],
-  ["+1", "Amerika Serikat / Kanada (+1)"],
-  ["+44", "Inggris (+44)"],
-  ["+61", "Australia (+61)"],
-  ["+81", "Jepang (+81)"],
-  ["+82", "Korea Selatan (+82)"],
-  ["+86", "Tiongkok (+86)"],
-  ["+852", "Hong Kong (+852)"],
-  ["+63", "Filipina (+63)"],
-  ["+66", "Thailand (+66)"],
-  ["+84", "Vietnam (+84)"],
-  ["+91", "India (+91)"],
-  ["+92", "Pakistan (+92)"],
-  ["+880", "Bangladesh (+880)"],
-  ["+94", "Sri Lanka (+94)"],
-  ["+971", "Uni Emirat Arab (+971)"],
-  ["+966", "Arab Saudi (+966)"],
-  ["+90", "Turki (+90)"],
-  ["+20", "Mesir (+20)"],
-  ["+27", "Afrika Selatan (+27)"],
-  ["+31", "Belanda (+31)"],
-  ["+33", "Prancis (+33)"],
-  ["+34", "Spanyol (+34)"],
-  ["+39", "Italia (+39)"],
-  ["+49", "Jerman (+49)"],
-  ["+7", "Rusia (+7)"],
-  ["+55", "Brasil (+55)"],
-  ["+64", "Selandia Baru (+64)"],
-  ["+353", "Irlandia (+353)"],
+  ["+62", "Indonesia (+62)", "id"],
+  ["+60", "Malaysia (+60)", "my"],
+  ["+65", "Singapura (+65)", "sg"],
+  ["+1", "Amerika Serikat / Kanada (+1)", "us"],
+  ["+44", "Inggris (+44)", "gb"],
+  ["+61", "Australia (+61)", "au"],
+  ["+81", "Jepang (+81)", "jp"],
+  ["+82", "Korea Selatan (+82)", "kr"],
+  ["+86", "Tiongkok (+86)", "cn"],
+  ["+852", "Hong Kong (+852)", "hk"],
+  ["+63", "Filipina (+63)", "ph"],
+  ["+66", "Thailand (+66)", "th"],
+  ["+84", "Vietnam (+84)", "vn"],
+  ["+91", "India (+91)", "in"],
+  ["+92", "Pakistan (+92)", "pk"],
+  ["+880", "Bangladesh (+880)", "bd"],
+  ["+94", "Sri Lanka (+94)", "lk"],
+  ["+971", "Uni Emirat Arab (+971)", "ae"],
+  ["+966", "Arab Saudi (+966)", "sa"],
+  ["+90", "Turki (+90)", "tr"],
+  ["+20", "Mesir (+20)", "eg"],
+  ["+27", "Afrika Selatan (+27)", "za"],
+  ["+31", "Belanda (+31)", "nl"],
+  ["+33", "Prancis (+33)", "fr"],
+  ["+34", "Spanyol (+34)", "es"],
+  ["+39", "Italia (+39)", "it"],
+  ["+49", "Jerman (+49)", "de"],
+  ["+7", "Rusia (+7)", "ru"],
+  ["+55", "Brasil (+55)", "br"],
+  ["+64", "Selandia Baru (+64)", "nz"],
+  ["+353", "Irlandia (+353)", "ie"],
 ];
 
 function countryCodeLabel(code) {
@@ -672,12 +758,23 @@ function countryCodeLabel(code) {
   return found ? found[1] : code;
 }
 
+// Bendera SVG lokal (disimpan di assets/flags) agar tampil konsisten di Linux,
+// Windows, Firefox, dan Chrome — termasuk saat perangkat sedang offline.
+// Emoji bendera sengaja tidak dipakai karena tidak dirender di Windows.
+function countryFlagHTML(iso, label) {
+  if (!iso) return `<span class="cc-flag cc-flag-fallback" aria-hidden="true">🌐</span>`;
+  return `<img class="cc-flag" src="assets/flags/${encodeURIComponent(iso)}.svg"
+    alt="Bendera ${esc(label || iso)}" width="24" height="18">`;
+}
+
 // Dropdown kode negara kustom. <select> bawaan selalu menampilkan label opsi
 // terpilih saat tertutup; komponen ini memisahkan tombol ringkas (hanya kode)
-// dari daftar opsi lengkap (nama negara + kode).
+// dari daftar opsi lengkap (bendera + nama negara + kode).
 function countryCodeControlHTML(id, selected) {
   const cur = selected || "+62";
-  const pairs = COUNTRY_CODES.some(([v]) => v === cur) ? COUNTRY_CODES : [[cur, cur], ...COUNTRY_CODES];
+  const pairs = COUNTRY_CODES.some(([v]) => v === cur)
+    ? COUNTRY_CODES
+    : [[cur, cur, ""], ...COUNTRY_CODES];
   return `
     <div class="cc-select" data-cc-select>
       <button type="button" class="input ccode cc-trigger" aria-haspopup="listbox" aria-expanded="false">
@@ -685,10 +782,11 @@ function countryCodeControlHTML(id, selected) {
       </button>
       <input type="hidden" id="${esc(id)}" value="${esc(cur)}">
       <div class="cc-menu" role="listbox" hidden>
-        ${pairs.map(([v, l]) => `
+        ${pairs.map(([v, l, iso]) => `
           <button type="button" class="cc-option ${v === cur ? "selected" : ""}" role="option"
             aria-selected="${v === cur ? "true" : "false"}" data-code="${esc(v)}">
-            <span>${esc(l)}</span>${v === cur ? '<b aria-hidden="true">✓</b>' : ""}
+            <span class="cc-option-main">${countryFlagHTML(iso, l)}<span class="cc-name">${esc(l)}</span></span>
+            ${v === cur ? '<b aria-hidden="true">✓</b>' : ""}
           </button>`).join("")}
       </div>
     </div>`;

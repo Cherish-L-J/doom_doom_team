@@ -160,9 +160,9 @@ function renderDonorStep1(body) {
       ${pwFieldHTML("d-pass", "contoh: Darah4Life!")}
       <label class="field"><span>Golongan Darah</span>
         <select class="input" id="d-blood" required>${BLOOD_TYPES.map(b => `<option>${b}</option>`).join("")}</select></label>
-      <label class="field"><span>Tempat Lahir (kota/kabupaten — bisa diketik)</span>
-        <input class="input" id="d-birthplace" list="dl-cities" placeholder="contoh: Bandung / Jakarta" required>
-        <small class="hint">Nama wilayah otomatis dirapikan, mis. Jakarta → DKI Jakarta</small></label>
+      <label class="field"><span>Tempat Lahir (Provinsi)</span>
+        <input class="input" id="d-birthplace" list="dl-provinces" placeholder="Contoh: DKI Jakarta / Jawa Barat" autocomplete="address-level1" required>
+        <small class="hint">Ketik atau pilih provinsi. Singkatan seperti Jabar/Jogja otomatis dirapikan.</small></label>
       <label class="field"><span>Tanggal Lahir</span>
         <input class="input" id="d-birthdate" type="date" value="${defaultBirthDate}" max="${maxBirthDate}" min="1900-01-01" required>
         <small class="hint">Pendonor minimal berusia 18 tahun. Ketuk di mana saja pada kolom untuk membuka kalender.</small></label>
@@ -181,9 +181,14 @@ function renderDonorStep1(body) {
   bindCleanInput(body.querySelector("#d-name"), cleanDisplayName);
   bindCleanInput(body.querySelector("#d-phone"), sanitizePhoneTyping);
   const birthPlaceInput = body.querySelector("#d-birthplace");
-  birthPlaceInput.addEventListener("blur", () => {
-    birthPlaceInput.value = normalizeBirthPlace(birthPlaceInput.value);
-  });
+  const syncBirthPlace = () => {
+    const raw = birthPlaceInput.value;
+    const canonical = canonicalProvince(raw);
+    if (canonical) birthPlaceInput.value = canonical;
+    else birthPlaceInput.value = normalizeBirthPlace(raw);
+  };
+  birthPlaceInput.addEventListener("blur", syncBirthPlace);
+  birthPlaceInput.addEventListener("change", syncBirthPlace);
   bindDatePicker(body.querySelector("#d-birthdate"));
 
   body.querySelector("#f1").onsubmit = async (e) => {
@@ -199,6 +204,8 @@ function renderDonorStep1(body) {
     const birthDateInput = body.querySelector("#d-birthdate").value;
     if (!birthDateInput) return toast("Tanggal lahir wajib diisi", "error");
     if (birthDateInput > maxBirthDate) return toast("Pendonor minimal berusia 18 tahun", "error");
+    const birthPlace = canonicalProvince(g("#d-birthplace"));
+    if (!birthPlace) return toast("Tempat lahir harus berupa provinsi resmi Indonesia (pilih dari daftar).", "error");
     try {
       if (await isPhoneTaken(phone)) return toast("Nomor telepon sudah terdaftar", "error");
       const cred = await auth.createUserWithEmailAndPassword(email, body.querySelector("#d-pass").value);
@@ -207,7 +214,7 @@ function renderDonorStep1(body) {
       const updates = {
         name: cleanDisplayName(g("#d-name")), email, phone, role: "DONOR",
         bloodType: g("#d-blood"), height: g("#d-height"), weight: g("#d-weight"),
-        birthPlace: normalizeBirthPlace(g("#d-birthplace")), birthDate,
+        birthPlace, birthDate,
         isVerified: "false", totalDonation: 0, lastDonationDate: "-",
         addressCity: "Kota belum diatur",
       };

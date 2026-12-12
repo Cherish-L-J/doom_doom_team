@@ -53,32 +53,129 @@ function blobToDataUrl(blob) {
   });
 }
 
+// Urutan MIME yang paling kompatibel untuk MediaRecorder. Firefox/Chrome di
+// Linux umumnya menghasilkan WebM VP8, sedangkan Safari/iOS memakai MP4.
+const VIDEO_MIME_CANDIDATES = [
+  "video/webm;codecs=vp8,opus",
+  "video/webm",
+  "video/mp4",
+];
+
+function pickVideoMimeType() {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+  return VIDEO_MIME_CANDIDATES.find(type => {
+    try { return MediaRecorder.isTypeSupported(type); } catch (e) { return false; }
+  }) || "";
+}
+
+function normalizeVideoMime(mime) {
+  const value = String(mime || "").trim();
+  return /^video\//i.test(value) ? value : "";
+}
+
+// Untuk atribut <source type> dan prefix Data URL, pakai nama kontainer saja
+// (mis. "video/webm"), tanpa parameter codecs. Parameter codecs yang mengandung
+// koma dapat membuat parser Data URL memotong payload base64 pada koma pertama
+// sehingga video dianggap rusak/tidak didukung.
+function videoContainerMime(mime) {
+  const value = normalizeVideoMime(mime);
+  if (!value) return "";
+  const container = value.split(";")[0].trim().toLowerCase();
+  return /^video\//.test(container) ? container : "";
+}
+
+function videoMimeFromSrc(src) {
+  const value = String(src || "");
+  if (!/^data:/i.test(value)) return "";
+  // Cari pemisah ";base64," dari kanan marker, bukan koma di parameter codecs.
+  const marker = value.toLowerCase().indexOf(";base64,");
+  if (marker === -1) return "";
+  return videoContainerMime(value.slice(5, marker));
+}
+
+// Bersihkan Data URL lama yang mungkin menyimpan codecs di dalam MIME
+// ("data:video/webm;codecs=vp8,opus;base64,...") agar payload base64 utuh.
+function sanitizeVideoDataUrl(src, mimeType = "") {
+  const value = String(src || "");
+  if (!/^data:/i.test(value)) return value;
+  const marker = value.toLowerCase().indexOf(";base64,");
+  if (marker === -1) return value;
+  const mime = videoMimeFromSrc(value) || videoContainerMime(mimeType);
+  if (!mime) return value;
+  return `data:${mime};base64,${value.slice(marker + 8)}`;
+}
+
+// Normalisasi semua bentuk sumber video: Data URL, URL http/blob, atau base64
+// mentah dari data lama/Android. Payload base64 tidak boleh dipotong/diubah.
+function normalizeVideoSrc(src, mimeType = "") {
+  const value = String(src == null ? "" : src).trim();
+  if (!value) return "";
+  if (/^data:/i.test(value)) return sanitizeVideoDataUrl(value, mimeType);
+  if (/^(https?:|blob:)/i.test(value)) return value;
+  if (/^[A-Za-z0-9+/=\s]+$/.test(value) && value.length > 100) {
+    const mime = videoContainerMime(mimeType) || "video/webm";
+    return `data:${mime};base64,${value.replace(/\s+/g, "")}`;
+  }
+  return value;
+}
+
+function resolveVideoMime(src, mime) {
+  return videoContainerMime(mime) || videoMimeFromSrc(src) || "";
+}
+
+function videoMimeFromFileName(name) {
+  const value = String(name || "").toLowerCase();
+  if (/\.webm$/.test(value)) return "video/webm";
+  if (/\.mp4$/.test(value)) return "video/mp4";
+  if (/\.(mov|qt)$/.test(value)) return "video/quicktime";
+  if (/\.(ogv|ogg)$/.test(value)) return "video/ogg";
+  return "";
+}
+
+async function videoFileToPayload(file) {
+  const mime = videoContainerMime(file && file.type) || videoMimeFromFileName(file && file.name) || "video/webm";
+  const source = (file && file.type === mime) ? file : file.slice(0, file.size, mime);
+  const dataUrl = sanitizeVideoDataUrl(await blobToDataUrl(source), mime);
+  return { videoData: dataUrl, mimeType: resolveVideoMime(dataUrl, mime) || mime };
+}
+
 // Pemutar video message penuh. Data video disimpan sebagai data URL (persisten
 // di Firebase), sehingga tidak bergantung pada blob URL sementara yang bisa
 // kedaluwarsa setelah render ulang / reload.
-function openVideoMessageModal(src, label = "Video Message") {
-  if (!src) return toast("Video tidak tersedia", "error");
+function openVideoMessageModal(src, label = "Video Message", mimeType = "") {
+  const safeSrc = normalizeVideoSrc(src, mimeType);
+  if (!safeSrc) return toast("Video tidak tersedia", "error");
   const body = document.createElement("div");
   body.innerHTML = `
     <div class="video-modal-stage">
-      <video class="video-modal-player" controls autoplay playsinline preload="metadata"></video>
+      <video class="video-modal-player" src="${esc(safeSrc)}" controls autoplay playsinline preload="metadata"></video>
     </div>
-    <p class="muted small center">${esc(label)}</p>`;
+    <p class="muted small center">${esc(label)}</p>
+    <p class="video-modal-fallback muted small center" hidden>
+      Format rekaman video ini tidak didukung browser Anda. Minta pengirim merekam ulang video,
+      atau buka percakapan ini di browser lain (Chrome/Firefox terbaru).
+    </p>`;
   const video = body.querySelector("video");
+  const fallback = body.querySelector(".video-modal-fallback");
   let errored = false;
-  video.onerror = () => {
+  const showFallback = () => {
     if (errored) return;
     errored = true;
+    if (fallback) fallback.hidden = false;
     toast("Video tidak dapat dimuat di browser ini.", "error");
   };
-  video.src = src;
+  video.addEventListener("error", showFallback);
+  try { video.load(); } catch (e) {}
   modal({
     title: "🎥 Video Message",
     body,
     wide: true,
     onClose: () => {
       try { video.pause(); } catch (e) {}
-      try { video.removeAttribute("src"); video.load(); } catch (e) {}
+      try {
+        video.removeAttribute("src");
+        video.load();
+      } catch (e) {}
     },
     actions: [{ label: "Tutup", primary: true }],
   });
@@ -120,7 +217,9 @@ registerRoute("chat", (view, params) => {
         ? `<span class="badge badge-low" title="Chat RS dimulai dari siaran darurat, pengajuan pendonor, atau hasil pemindaian">🩸 Hubungi pendonor via siaran/radar</span>`
         : role === "DONOR"
         ? `<span class="badge badge-low" title="Chat pendonor dimulai dari siaran darurat atau hasil pemindaian peta/radar">🩸 Chat via siaran/peta</span>`
-        : `<button class="btn btn-sm btn-primary" id="chat-new">+ Mulai Chat</button>`}
+        : role === "ADMIN"
+        ? `<button class="btn btn-sm btn-primary" id="chat-new">+ Mulai Chat</button>`
+        : ""}
     </div>
     <div id="chat-list" class="feed"></div>`;
 
@@ -244,7 +343,7 @@ registerRoute("chat", (view, params) => {
     renderList();
   }).catch(() => {});
 
-  // Mulai Chat baru (pilihan Pendonor & RS dengan pencarian nama/golongan darah/kota)
+  // Mulai Chat baru (khusus Admin; Pendonor & RS memulai dari Peta/siaran).
   const newBtn = page.querySelector("#chat-new");
   if (newBtn) newBtn.onclick = async () => {
     const snap = await db.ref("Users").once("value");
@@ -441,13 +540,27 @@ function renderChatRoom(view, roomIdParam) {
         roomUpdate.hospitalId = myRole === "HOSPITAL" ? uid : partnerUid;
       }
       roomUpdate.participants = { [uid]: true, [partnerUid]: true };
+      // Media video disimpan sebagai string utuh. Jangan pernah mengenkripsi
+      // videoData/mediaUrl karena AES hanya untuk label teks, dan jangan
+      // memotong prefix "data:video/...;base64," saat menulis ke database.
+      const outgoing = { ...payload };
+      const videoSource = (typeof outgoing.videoData === "string" && outgoing.videoData)
+        ? outgoing.videoData
+        : (typeof outgoing.mediaUrl === "string" ? outgoing.mediaUrl : "");
+      if (videoSource) {
+        const normalizedSrc = normalizeVideoSrc(videoSource, outgoing.mimeType);
+        if (outgoing.videoData) outgoing.videoData = normalizedSrc;
+        else outgoing.mediaUrl = normalizedSrc;
+        const normalizedMime = resolveVideoMime(normalizedSrc, outgoing.mimeType);
+        if (normalizedMime) outgoing.mimeType = normalizedMime;
+      }
       await db.ref("chats/" + roomId + "/messages/" + key).set({
         senderId: uid,
         recipientId: partnerUid,
         timestamp: now,
         read: false,
         edited: false,
-        ...payload,
+        ...outgoing,
       });
       await db.ref("chats/" + roomId).update(roomUpdate);
       // Index percakapan agar daftar chat (termasuk chat dari Peta) langsung
@@ -541,11 +654,16 @@ function renderChatRoom(view, roomIdParam) {
           </div>`;
       } else if (mType === "video") {
         const durLabel = m.durationStr || fmtDuration(m.duration || 0);
-        const videoSrc = m.videoData ? esc(m.videoData) : "";
+        const rawVideoSrc = (typeof m.videoData === "string" && m.videoData)
+          ? m.videoData
+          : (typeof m.mediaUrl === "string" ? m.mediaUrl : "");
+        const cleanVideoSrc = rawVideoSrc ? normalizeVideoSrc(rawVideoSrc, m.mimeType) : "";
+        const videoSrc = cleanVideoSrc ? esc(cleanVideoSrc) : "";
+        const videoMime = cleanVideoSrc ? resolveVideoMime(cleanVideoSrc, m.mimeType) : "";
         contentHTML = `
           <div class="video-msg-wrap">
-            <div class="video-bubble-circle ${videoSrc ? "" : "video-unavailable"}" data-video-label="${esc("Video Message " + durLabel)}" ${videoSrc ? `data-video-src="${videoSrc}"` : ""}>
-              ${videoSrc ? `<video src="${videoSrc}" playsinline preload="metadata" muted></video>` : ""}
+            <div class="video-bubble-circle ${videoSrc ? "" : "video-unavailable"}" data-video-label="${esc("Video Message " + durLabel)}" data-video-mime="${esc(videoMime)}" ${videoSrc ? `data-video-src="${videoSrc}"` : ""}>
+              ${videoSrc ? `<video src="${videoSrc}" playsinline preload="metadata" muted aria-label="Pratinjau video message"></video>` : ""}
               <div class="video-bubble-fallback" aria-hidden="false">
                 <span>🎥</span>
                 <small>${videoSrc ? "Ketuk untuk memutar" : "Video tidak tersedia"}</small>
@@ -664,7 +782,11 @@ function renderChatRoom(view, roomIdParam) {
       const openPlayer = (e) => {
         if (e) e.preventDefault();
         if (!videoSrc) return toast("Video tidak tersedia", "error");
-        openVideoMessageModal(videoSrc, wrap.dataset.videoLabel || "Video Message");
+        openVideoMessageModal(
+          videoSrc,
+          wrap.dataset.videoLabel || "Video Message",
+          wrap.dataset.videoMime || ""
+        );
       };
       if (overlayBtn) overlayBtn.onclick = openPlayer;
       wrap.onclick = (e) => {
@@ -778,10 +900,13 @@ function renderChatRoom(view, roomIdParam) {
     if (!file) return;
     if (file.type.startsWith("video/")) {
       if (file.size > MAX_MEDIA_BYTES) return toast("Ukuran video maksimal 2 MB", "error");
-      const dataUrl = await blobToDataUrl(file);
+      const video = await videoFileToPayload(file);
       const cipherLabel = await ChatCrypto.encrypt("🎥 Video Message", roomId);
-      await sendPayload({ type: "video", text: cipherLabel, videoData: dataUrl, duration: 0, durationStr: "Video" }, "🎥 Video Message");
-      toast("Video terkirim", "success");
+      const sent = await sendPayload({
+        type: "video", text: cipherLabel, videoData: video.videoData,
+        duration: 0, durationStr: "Video", mimeType: video.mimeType,
+      }, "🎥 Video Message");
+      if (sent) toast("Video terkirim", "success");
       return;
     }
     try {
@@ -999,6 +1124,7 @@ function renderChatRoom(view, roomIdParam) {
   function openCameraCaptureModal(initialTab = "photo") {
     let camStream = null, vidRec = null, vidChunks = [], vidSec = 0, vidInt = null, vidPaused = false, activeTab = initialTab;
     let recordedBlob = null;
+    let recordedMime = "";
     let discardCurrentRecording = false;
     let playbackUrl = null;
     let disposed = false;
@@ -1020,7 +1146,7 @@ function renderChatRoom(view, roomIdParam) {
           </div>
           <span class="cam-timer-badge" id="cam-timer" hidden>00:00</span>
         </div>
-        <video id="cam-playback" class="cam-video" controls playsinline hidden></video>
+        <video id="cam-playback" class="cam-video" controls playsinline preload="metadata" hidden></video>
         <p class="muted small center" id="cam-fallback-msg" hidden></p>
       </div>
       <div class="action-row wrap center" id="cam-controls"></div>
@@ -1103,6 +1229,7 @@ function renderChatRoom(view, roomIdParam) {
       const token = previewToken;
       discardCurrentRecording = false;
       recordedBlob = null;
+      recordedMime = "";
       playbackEl.hidden = true;
       wrapEl.hidden = false;
       wrapEl.classList.toggle("circle-mode", activeTab === "video");
@@ -1181,20 +1308,28 @@ function renderChatRoom(view, roomIdParam) {
       timerEl.hidden = false; timerEl.textContent = "00:00";
 
       let opts = { videoBitsPerSecond: 600000, audioBitsPerSecond: 48000 };
-      if (MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")) {
-        opts.mimeType = "video/webm;codecs=vp8,opus";
-      } else if (MediaRecorder.isTypeSupported("video/mp4")) {
-        opts.mimeType = "video/mp4";
-      }
+      const preferredMime = pickVideoMimeType();
+      if (preferredMime) opts.mimeType = preferredMime;
 
       let rec;
       try {
         rec = new MediaRecorder(camStream, opts);
       } catch (err) {
-        return toast("Format perekaman video tidak didukung browser ini.", "error");
+        // Sebagian browser menolak opsi bitrate/mimeType: coba recorder default
+        // agar perekaman tetap berjalan dengan format yang didukung perangkat.
+        try {
+          rec = new MediaRecorder(camStream);
+        } catch (err2) {
+          return toast("Format perekaman video tidak didukung browser ini.", "error");
+        }
       }
       vidRec = rec;
+      const actualMime = normalizeVideoMime(rec.mimeType) || preferredMime || "video/webm";
+      recordedMime = videoContainerMime(actualMime) || "video/webm";
       rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) vidChunks.push(ev.data); };
+      rec.onerror = (ev) => {
+        if (!disposed) toast("Perekaman video terhenti: " + ((ev && ev.error && ev.error.message) || "kesalahan recorder"), "error");
+      };
       rec.onstop = () => {
         if (disposed || rec !== vidRec) return;
         if (vidInt) { clearInterval(vidInt); vidInt = null; }
@@ -1204,13 +1339,15 @@ function renderChatRoom(view, roomIdParam) {
           vidChunks = [];
           return;
         }
-        if (!vidChunks.length) return;
-        recordedBlob = new Blob(vidChunks, { type: rec.mimeType || "video/webm" });
+        if (!vidChunks.length) return toast("Rekaman video kosong. Coba rekam ulang.", "error");
+        recordedMime = videoContainerMime(rec.mimeType) || recordedMime || "video/webm";
+        recordedBlob = new Blob(vidChunks, { type: recordedMime });
         wrapEl.hidden = true;
         if (playbackUrl) { try { URL.revokeObjectURL(playbackUrl); } catch (e) {} }
         playbackUrl = URL.createObjectURL(recordedBlob);
         playbackEl.src = playbackUrl;
         playbackEl.hidden = false;
+        try { playbackEl.load(); } catch (e) {}
         ctrlEl.innerHTML = `
           <button type="button" class="btn btn-ghost" id="vid-retry">🔄 Ulangi</button>
           <button type="button" class="btn btn-primary" id="vid-send">➤ Kirim Video (${fmtDuration(vidSec)})</button>`;
@@ -1218,13 +1355,19 @@ function renderChatRoom(view, roomIdParam) {
         ctrlEl.querySelector("#vid-send").onclick = async () => {
           if (!recordedBlob) return toast("Rekaman video belum siap.", "error");
           if (recordedBlob.size > MAX_MEDIA_BYTES) return toast("Video melebihi batas 2 MB, rekam lebih singkat", "error");
-          const dataUrl = await blobToDataUrl(recordedBlob);
+          // Blob sudah memakai MIME kontainer bersih, sehingga Data URL tidak
+          // mengandung koma codecs yang bisa merusak payload base64.
+          const dataUrl = sanitizeVideoDataUrl(await blobToDataUrl(recordedBlob));
+          const mimeType = resolveVideoMime(dataUrl, recordedMime) || recordedMime || "video/webm";
           const durStr = fmtDuration(vidSec);
           const dur = vidSec;
           closeCamModal();
           const cipherLabel = await ChatCrypto.encrypt(`🎥 Video Message (${durStr})`, roomId);
-          await sendPayload({ type: "video", text: cipherLabel, videoData: dataUrl, duration: dur, durationStr: durStr }, `🎥 Video Message (${durStr})`);
-          toast("Video Message terkirim", "success");
+          const sent = await sendPayload({
+            type: "video", text: cipherLabel, videoData: dataUrl, duration: dur, durationStr: durStr,
+            mimeType,
+          }, `🎥 Video Message (${durStr})`);
+          if (sent) toast("Video Message terkirim", "success");
         };
       };
 
@@ -1280,11 +1423,14 @@ function renderChatRoom(view, roomIdParam) {
       if (!file) return;
       if (file.type.startsWith("video/")) {
         if (file.size > MAX_MEDIA_BYTES) return toast("Ukuran video maksimal 2 MB", "error");
-        const dataUrl = await blobToDataUrl(file);
+        const video = await videoFileToPayload(file);
         closeCamModal();
         const cipherLabel = await ChatCrypto.encrypt("🎥 Video Message", roomId);
-        await sendPayload({ type: "video", text: cipherLabel, videoData: dataUrl, duration: 0, durationStr: "Video" }, "🎥 Video Message");
-        toast("Video terkirim", "success");
+        const sent = await sendPayload({
+          type: "video", text: cipherLabel, videoData: video.videoData,
+          duration: 0, durationStr: "Video", mimeType: video.mimeType,
+        }, "🎥 Video Message");
+        if (sent) toast("Video terkirim", "success");
       } else {
         try {
           const b64 = await fileToScaledBase64(file, 720);
@@ -1402,7 +1548,7 @@ function mountRadarMap(page, opts = {}) {
             <button type="button" class="btn btn-primary btn-block btn-lg" id="mc-radar-scan" ${restricted ? 'aria-disabled="true"' : ""}>${restricted ? (isDonor ? "🔒 Pindai Peta (Butuh KYC)" : "🔒 Pindai Pendonor (Butuh KYC)") : scanLabel}</button>
             ${role === "DONOR" ? `
               <div class="map-donor-extras">
-                <label class="switch mc-track"><input type="checkbox" id="mc-live"><i></i><small>Ikuti lokasi real-time</small></label>
+                <span class="muted small live-track-note">📍 Lokasi real-time aktif otomatis</span>
                 <button type="button" class="btn btn-sm btn-ghost" id="mc-reload">🔄 Muat Ulang</button>
               </div>` : ""}
           </div>
@@ -1962,6 +2108,8 @@ function mountRadarMap(page, opts = {}) {
 
   // Donor live tracking & reload
   let watcher = null;
+  let lastLiveRefresh = 0;
+  let liveFixSeen = false;
   const reloadBtn = page.querySelector("#mc-reload");
   if (reloadBtn) reloadBtn.onclick = () => readMapRoot().then(root => {
     if (disposed) return;
@@ -1969,33 +2117,37 @@ function mountRadarMap(page, opts = {}) {
     toast("Data peta dimuat ulang");
   });
 
-  const liveSwitch = page.querySelector("#mc-live");
-  if (liveSwitch) {
-    liveSwitch.onchange = (e) => {
-      if (e.target.checked) {
-        if (role !== "DONOR") { toast("Tracking hanya untuk pendonor", "error"); e.target.checked = false; return; }
-        if (!navigator.geolocation) return toast("Geolokasi tidak didukung", "error");
-        watcher = navigator.geolocation.watchPosition(pos => {
-          if (disposed) return;
-          setUserLocation(pos.coords.latitude, pos.coords.longitude, true, false);
+  // Lokasi pendonor dipantau otomatis selama halaman Peta terbuka, tanpa
+  // toggle manual. Marker, data available_donors, dan hasil radar ikut segar.
+  const startDonorLiveTracking = () => {
+    if (disposed || role !== "DONOR" || watcher || !navigator.geolocation) return;
+    try {
+      watcher = navigator.geolocation.watchPosition((pos) => {
+        if (disposed) return;
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setUserLocation(lat, lng, true, !liveFixSeen, pos.coords.accuracy, "GPS real-time");
+        liveFixSeen = true;
+        if (App.user && App.profile) {
           db.ref("available_donors/" + App.user.uid).update({
             name: App.profile.name, bloodType: App.profile.bloodType,
-            lat: pos.coords.latitude, lng: pos.coords.longitude, updatedAt: Date.now(),
+            lat, lng, updatedAt: Date.now(),
           }).catch(() => {});
-          readMapRoot().then(root => {
-            if (!disposed) renderDataOnMap(root, false);
-          });
-        }, () => {
-          if (!disposed) toast("Gagal melacak lokasi", "error");
-        }, { enableHighAccuracy: true });
-        toast("Tracking lokasi real-time aktif", "success");
-      } else if (watcher) {
-        navigator.geolocation.clearWatch(watcher);
-        watcher = null;
-        toast("Tracking dihentikan");
-      }
-    };
-  }
+        }
+        const now = Date.now();
+        if (lastRoot && now - lastLiveRefresh > 12000) {
+          lastLiveRefresh = now;
+          renderDataOnMap(lastRoot, false);
+        }
+      }, () => {
+        // Deteksi awal sudah menampilkan status fallback; error watch berulang
+        // tidak perlu membuat toast baru.
+      }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+    } catch (e) {
+      watcher = null;
+    }
+  };
+  if (role === "DONOR") startDonorLiveTracking();
 
   if (opts.onMounted) opts.onMounted();
 
@@ -2029,11 +2181,6 @@ registerRoute("map", (view, params, query) => {
     title: "🗺️ Peta & Radar Sekitar",
     restrictedReason,
     focusHospital: (query && query.hospital) || null,
-    extraHeaderHTML: role === "DONOR" ? `<button type="button" class="btn btn-sm btn-outline" id="mc-scan">📷 Pindai QR RS</button>` : "",
-    onMounted: () => {
-      const scanBtn = page.querySelector("#mc-scan");
-      if (scanBtn) scanBtn.onclick = () => navigate("#/checkin");
-    }
   });
 });
 
