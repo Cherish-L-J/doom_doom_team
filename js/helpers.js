@@ -76,7 +76,23 @@ const DonorEligibility = (() => {
     const user = (users || {})[uid] || {};
     const now = new Date();
 
-    // 1. Penangguhan pasca gagal checkup RS (24 jam)
+    // 0. Status kelayakan eksplisit (penangguhan 24 jam pasca-checkup atau
+    // masa pemulihan 2 bulan pasca-donor). Disimpan sebagai timestamp agar
+    // pembatasan tetap berlaku walau halaman dimuat ulang / ganti perangkat.
+    const explicitUntil = Number(user.eligibilityUntil || 0);
+    if (explicitUntil > Date.now()) {
+      const until = fmtDateTime(explicitUntil);
+      const base = user.eligibilityReason
+        || (user.eligibilityStatus === "NOT_ELIGIBLE"
+          ? "Anda sedang dalam masa penangguhan donor."
+          : "Anda belum memenuhi syarat donor saat ini.");
+      const reason = /dapat mencoba kembali/i.test(base)
+        ? base
+        : `${base} Dapat mencoba kembali setelah ${until}.`;
+      return { eligible: false, badge: "Tidak Layak", reason };
+    }
+
+    // 1. Penangguhan pasca gagal checkup RS (24 jam) — kompatibilitas data lama.
     const deferralUntil = user.offlineDeferralUntil;
     if (deferralUntil && deferralUntil > Date.now()) {
       const until = fmtDateTime(deferralUntil);
@@ -156,6 +172,39 @@ const DonorEligibility = (() => {
 
   return { evaluate, parseFlexibleDate, parseNumeric, extractAge };
 })();
+
+// Patch status kelayakan yang disimpan di /Users setelah donor berhasil.
+// Masa pemulihan mengikuti aturan medis: 2 bulan + 1 hari sejak donor terakhir.
+function donorPostDonationState(nowMs = Date.now()) {
+  const next = new Date(nowMs);
+  next.setMonth(next.getMonth() + 2);
+  next.setDate(next.getDate() + 1);
+  next.setHours(0, 0, 0, 0);
+  return {
+    lastDonationDate: fmtDate(nowMs),
+    eligibilityStatus: "NOT_ELIGIBLE",
+    eligibilityReason: `Masa pemulihan pasca-donor (2 bulan). Anda baru dapat mendonorkan darah lagi mulai ${fmtDate(next.getTime())}.`,
+    eligibilityUntil: next.getTime(),
+    eligibilityUpdatedAt: nowMs,
+    offlineDeferralUntil: null,
+    offlineDeferralReason: null,
+  };
+}
+
+// Patch status kelayakan setelah checkup RS menyatakan pendonor tidak layak
+// (penangguhan 24 jam). Timestamp ini yang dibaca DonorEligibility.evaluate.
+function donorDeferralState(reason, nowMs = Date.now()) {
+  const until = nowMs + 24 * 3600 * 1000;
+  const cleanReason = String(reason || "Belum lolos pemeriksaan kesehatan pra-donor.").trim();
+  return {
+    eligibilityStatus: "NOT_ELIGIBLE",
+    eligibilityReason: cleanReason,
+    eligibilityUntil: until,
+    eligibilityUpdatedAt: nowMs,
+    offlineDeferralUntil: until,
+    offlineDeferralReason: cleanReason,
+  };
+}
 
 // ---------------------------------------------------------------- Util umum
 const MONTHS_ID = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
@@ -447,12 +496,39 @@ function renderQR(container, text, size = 260) {
 
 // Scanner QR via kamera (jsQR). Mengembalikan fungsi stop().
 function startQrScanner(videoEl, onDetect, onError) {
-  let stream = null, raf = 0, stopped = false;
+  let stream = null, raf = 0, stopped = false, settled = false, timer = 0;
+
+  // Jalur kegagalan tunggal: hentikan stream, bersihkan timeout, dan beri tahu
+  // pemanggil agar UI menampilkan instruksi manual (bukan tombol macet).
+  const fail = (err) => {
+    if (settled || stopped) return;
+    settled = true;
+    if (timer) { clearTimeout(timer); timer = 0; }
+    if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null; }
+    if (onError) onError(err || new Error("Kamera tidak dapat diakses"));
+  };
+
+  // Sebagian browser menahan permintaan izin kamera tanpa pernah menolak.
+  // Batas waktu ini mencegah tombol "Mulai Scan" macet selamanya.
+  timer = setTimeout(() => {
+    fail(new Error("Kamera tidak merespons. Periksa izin kamera atau gunakan UID manual"));
+  }, 8000);
+
   (async () => {
+    // Browser tanpa dukungan kamera (mis. http non-secure atau WebView lama)
+    // harus memicu jalur error yang ramah, bukan promise rejection tanpa pesan.
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      fail(new Error("Perangkat/browser ini tidak mendukung akses kamera"));
+      return;
+    }
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
     } catch (e) {
-      if (onError) onError(e);
+      fail(e);
+      return;
+    }
+    if (stopped || settled) {
+      try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
       return;
     }
     videoEl.srcObject = stream;
@@ -462,16 +538,17 @@ function startQrScanner(videoEl, onDetect, onError) {
     } catch (e) {
       // play() bisa ditolak (autoplay policy / kamera dipakai proses lain).
       // Matikan stream agar kamera tidak menyala tanpa preview.
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      if (onError) onError(e);
+      fail(e);
       return;
     }
     const canvas = document.createElement("canvas");
     if (typeof jsQR !== "function") {
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      if (onError) onError(new Error("Pemindai QR tidak tersedia (CDN gagal dimuat)"));
+      fail(new Error("Pemindai QR tidak tersedia (CDN gagal dimuat)"));
       return;
     }
+    if (stopped || settled) return;
+    settled = true;
+    if (timer) { clearTimeout(timer); timer = 0; }
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const tick = () => {
       if (stopped) return;
@@ -487,7 +564,12 @@ function startQrScanner(videoEl, onDetect, onError) {
     };
     raf = requestAnimationFrame(tick);
   })();
-  return () => { stopped = true; cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); };
+  return () => {
+    stopped = true;
+    if (timer) { clearTimeout(timer); timer = 0; }
+    cancelAnimationFrame(raf);
+    if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null; }
+  };
 }
 
 // ---------------------------------------------------------------- OSRM routing (gratis)

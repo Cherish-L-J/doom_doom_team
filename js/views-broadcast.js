@@ -165,7 +165,7 @@ registerRoute("broadcast", (view, params) => {
             <div class="stat-row broadcast-stats">
               <div class="stat"><small>Kebutuhan</small><strong>${esc(data.bagsNeeded || 0)} kantong</strong></div>
               <div class="stat"><small>Dibuat</small><strong>${data.timestamp ? fmtAgo(data.timestamp) : "-"}</strong></div>
-              <div class="stat"><small>Status</small><strong>${active ? "Masih aktif" : esc(data.status || "-")}</strong></div>
+              <div class="stat"><small>Status</small><strong>${active ? "Masih aktif" : esc(statusLabel(data.status))}</strong></div>
             </div>
 
             ${data.message ? `<blockquote class="note">${esc(data.message)}</blockquote>` : ""}

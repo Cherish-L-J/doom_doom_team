@@ -171,9 +171,12 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
   for (const dUid in appsAll) {
     const a = appsAll[dUid];
     if (!a || terminal.includes(a.status)) continue;
-    await db.ref("applicants/" + reqId + "/" + dUid).update({ status: "CANCELLED", cancelledAt: now });
+    const cancelReason = `Permintaan darah darurat ini telah dibatalkan oleh pihak ${r.hospitalName || "rumah sakit"}.`;
+    await db.ref("applicants/" + reqId + "/" + dUid).update({
+      status: "CANCELLED", cancelledAt: now, cancellationReason: cancelReason,
+    });
     const c = (root.checkins || {})[dUid];
-    if (c && c.requestId === reqId) await db.ref("checkins/" + dUid).remove();
+    if (c && (!c.requestId || c.requestId === reqId)) await db.ref("checkins/" + dUid).remove();
     await db.ref("donorHistory/" + dUid).push({
       hospitalId: r.hospitalId,
       hospitalName: r.hospitalName || "Rumah Sakit",
@@ -183,7 +186,7 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
       timestamp: now,
       requestId: reqId,
       status: "DIBATALKAN",
-      rejectionReason: `Permintaan darah darurat ini telah dibatalkan oleh pihak ${r.hospitalName || "rumah sakit"}.`,
+      rejectionReason: cancelReason,
     });
   }
 
@@ -618,7 +621,7 @@ registerRoute("hospital/history", (view, params) => {
       <div class="stat-row">
         <div class="stat"><small>Kebutuhan</small><strong>${esc(r.bagsNeeded || 0)} kantong</strong></div>
         <div class="stat"><small>Dibuat</small><strong>${r.timestamp ? fmtDateTime(r.timestamp) : "-"}</strong></div>
-        <div class="stat"><small>Status</small><strong>${r.status || "-"}</strong></div>
+        <div class="stat"><small>Status</small><strong>${esc(statusLabel(r.status))}</strong></div>
       </div>
       ${r.message ? `<blockquote class="note">${esc(r.message)}</blockquote>` : ""}
       ${r.cancelledAt ? `<p class="muted small">Dibatalkan: ${fmtDateTime(r.cancelledAt)}</p>` : ""}
@@ -995,8 +998,17 @@ registerRoute("hospital/create", (view) => {
 });
 
 // ---------------------------------------------------------------- DAFTAR PELAMAR
-registerRoute("hospital/applicants", (view, params) => {
+registerRoute("hospital/applicants", (view, params, query) => {
   const reqId = params[0];
+
+  // Dukungan URL alternatif dari tautan lama / bookmark:
+  // #/hospital/applicants/<reqId>/scan → halaman Scan QR dengan konteks siaran.
+  if (params[1] === "scan") {
+    const donor = (query && query.donor) || "";
+    navigate(`#/hospital/scan?req=${encodeURIComponent(reqId)}${donor ? `&donor=${encodeURIComponent(donor)}` : ""}`, true);
+    return;
+  }
+
   const page = renderShell(view);
   page.innerHTML = `<div id="ap"></div>`;
   const el = page.querySelector("#ap");
@@ -1035,6 +1047,16 @@ registerRoute("hospital/applicants", (view, params) => {
     const a = (((latestRoot.applicants || {})[reqId]) || {})[selUid] || {};
     const name = a.donorName || "Pendonor terpilih";
     const status = a.status || "PENDING";
+    // Pendonor yang gagal checkup/dibatalkan langsung keluar dari panel terpilih.
+    // Guard ini menjaga tampilan tetap kosong walau snapshot selectedDonorUid
+    // belum sempat terhapus di database.
+    if (["NOT_ELIGIBLE", "CANCELLED", "REJECTED"].includes(status)) {
+      box.innerHTML = `<div class="card"><div class="card-inner center">
+        <h4>Belum ada pendonor terpilih</h4>
+        <p class="muted small">Pilih pendonor terdekat pada daftar di bawah untuk menerbitkan tiket QR.</p>
+      </div></div>`;
+      return;
+    }
     const arrived = ["ARRIVED", "DONATING", "COMPLETED"].includes(status);
     const verified = ["DONATING", "COMPLETED"].includes(status);
     const etaSec = selInfo.etaSeconds;
@@ -1050,7 +1072,7 @@ registerRoute("hospital/applicants", (view, params) => {
     } else if (status === "DONATING") {
       action = `<a class="btn btn-success btn-block btn-lg" href="#/hospital/checkup/${encodeURIComponent(selUid)}?req=${encodeURIComponent(reqId)}">🩺 Lanjut Verifikasi / Checkup</a>`;
     } else {
-      action = `<button type="button" class="btn btn-muted btn-block btn-lg" disabled>Status: ${esc(status)}</button>`;
+      action = `<button type="button" class="btn btn-muted btn-block btn-lg" disabled>Status: ${esc(statusLabel(status))}</button>`;
     }
     box.innerHTML = `
       <div class="card selected-panel"><div class="card-inner">
@@ -1305,136 +1327,267 @@ registerRoute("hospital/applicants", (view, params) => {
 registerRoute("hospital/scan", (view, params, query) => {
   const page = renderShell(view);
   const fromReq = (query && query.req) || "";
-  const presetDonor = (query && query.donor) || "";
+  let selectedDonor = (query && query.donor) || "";
   let routedToCheckup = false;
   page.innerHTML = `
     <div class="card"><div class="card-inner">
       <h3>📷 Scan QR Tiket Pendonor</h3>
-      <p class="muted">Arahkan kamera ke QR tiket pendonor, atau ketik UID pendonor manual.</p>
-      ${fromReq ? `<div class="banner info small">📋 Scan terhubung ke siaran <b>${esc(fromReq.slice(0, 8))}…</b>${presetDonor ? " · pendonor terpilih sudah diisi otomatis." : ""}</div>` : ""}
+      <p class="muted">Pindai QR tiket pendonor, atau gunakan UID di bawah untuk langsung membuka halaman Pemeriksaan Fisik (Checkup).</p>
+      ${fromReq ? `<div class="banner info small">📋 Terhubung ke siaran <b>${esc(fromReq.slice(0, 8))}…</b>${selectedDonor ? " · pendonor terpilih sudah diisi otomatis." : ""}</div>` : ""}
       <video id="scan-video" class="scan-video" muted></video>
       <div class="action-row">
-        <button class="btn btn-primary" id="btn-start-scan">Mulai Scan</button>
-        <input class="input" id="manual-uid" placeholder="atau ketik UID pendonor">
+        <button class="btn btn-primary" id="btn-start-scan">📷 Mulai Scan</button>
+      </div>
+      <div class="manual-uid-box">
+        <label class="field" for="manual-uid"><span>Input UID Manual</span></label>
+        <input class="input" id="manual-uid" placeholder="Tempel atau ketik UID pendonor" autocomplete="off" spellcheck="false">
+        <p class="uid-source" id="uid-source" aria-live="polite"></p>
+        <button type="button" class="btn btn-primary btn-block btn-lg" id="btn-continue-checkup">✅ Verifikasi UID &amp; Lanjut ke Checkup</button>
       </div>
     </div></div>
     <div id="scan-result"></div>`;
 
   const manual = page.querySelector("#manual-uid");
-  manual.onchange = () => {
-    if (App.qrStop) { App.qrStop(); App.qrStop = null; btn.disabled = false; }
-    lookupDonor(manual.value.trim());
-  };
-
+  const sourceEl = page.querySelector("#uid-source");
+  const resEl = page.querySelector("#scan-result");
   const btn = page.querySelector("#btn-start-scan");
-  btn.onclick = () => {
-    btn.disabled = true;
-    App.qrStop = startQrScanner(page.querySelector("#scan-video"), (data) => {
-      const uid = data.trim();
-      if (uid.length > 20) {
-        if (App.qrStop) { App.qrStop(); App.qrStop = null; }
-        lookupDonor(uid);
-      }
-    }, (err) => { toast("Kamera tidak dapat diakses: " + err.message, "error"); btn.disabled = false; });
-  };
+  const btnContinue = page.querySelector("#btn-continue-checkup");
 
-  async function lookupDonor(donorUid) {
-    const resEl = page.querySelector("#scan-result");
-    if (routedToCheckup) return;
-    if (!donorUid) return toast("UID kosong", "error");
-    try {
-      const root = await readNodes([
-        { key: ["Users", donorUid], path: "Users/" + donorUid },
-        { key: ["applicants"], path: "applicants" },
-        { key: ["emergency_requests"], path: "emergency_requests" },
-      ]);
-      const user = (root.Users || {})[donorUid];
-      if (!user) { resEl.innerHTML = `<div class="banner danger">Pendonor tidak ditemukan di sistem.</div>`; return; }
-      if (user.role !== "DONOR") { resEl.innerHTML = `<div class="banner danger">Akun ini bukan pendonor.</div>`; return; }
-
-      // cari request RS ini yang punya applicant APPROVED/ARRIVED/DONATING dari donor tsb.
-      // Bila datang dari halaman antrean (query req), prioritaskan siaran tsb agar
-      // donor tidak tertukar dengan siaran lain milik RS yang sama.
-      let myReqId = null, myApp = null;
-      const apps = root.applicants || {};
-      const activeStatuses = ["APPROVED", "ARRIVED", "DONATING"];
-      if (fromReq && apps[fromReq] && apps[fromReq][donorUid] &&
-          activeStatuses.includes(apps[fromReq][donorUid].status) &&
-          ((root.emergency_requests || {})[fromReq] || {}).hospitalId === App.user.uid) {
-        myReqId = fromReq; myApp = apps[fromReq][donorUid];
-      }
-      if (!myReqId) {
-        for (const reqId in apps) {
-          const a = apps[reqId][donorUid];
-          const req = (root.emergency_requests || {})[reqId];
-          if (a && req && req.hospitalId === App.user.uid && activeStatuses.includes(a.status)) {
-            myReqId = reqId; myApp = a; break;
-          }
-        }
-      }
-
-      resEl.innerHTML = `
-        <div class="card"><div class="card-inner">
-          <h4>${esc(user.name)} <span class="blood-pill sm ${String(user.bloodType).replace("+","pos").replace("-","neg")}">${esc(user.bloodType)}</span></h4>
-          <p class="muted">Total donor ${user.totalDonation || 0}× · terakhir ${esc(user.lastDonationDate || "-")}</p>
-          <div id="scan-action"></div>
-        </div></div>`;
-      const act = resEl.querySelector("#scan-action");
-
-      if (myApp && myApp.status === "APPROVED") {
-        act.innerHTML = `<button class="btn btn-primary btn-block" id="btn-arrive">✅ Konfirmasi Kedatangan</button>`;
-        act.querySelector("#btn-arrive").onclick = async () => {
-          const now = Date.now();
-          await db.ref("applicants/" + myReqId + "/" + donorUid + "/status").set("ARRIVED");
-          await db.ref("applicants/" + myReqId + "/" + donorUid + "/arriveTime").set(fmtTime(now));
-          await db.ref("checkins/" + donorUid).set({
-            donorUid, donorName: user.name, bloodType: user.bloodType,
-            hospitalId: App.user.uid, hospitalName: App.profile.name,
-            requestId: myReqId, arriveTime: fmtTime(now), arrivedAt: now, status: "ARRIVED",
-          });
-          // notifikasi chat otomatis (plaintext, sama dengan DonationFlowHelper)
-          appendHospitalMessage(App.user.uid, App.profile.name, donorUid, user.name, myReqId,
-            `✅ Kedatangan Anda dikonfirmasi pukul ${fmtTime(now)}. Silakan menuju ruang pemeriksaan.`);
-          toast("Kedatangan pendonor dikonfirmasi. Membuka halaman Checkup…", "success");
-          routedToCheckup = true;
-          navigate("#/hospital/checkup/" + donorUid + "?req=" + myReqId);
-        };
-      } else if (myApp && myApp.status === "ARRIVED") {
-        // Scan selesai → langsung lanjut ke halaman Checkup (alur mobile).
-        act.innerHTML = `<div class="banner ok">✅ Pendonor sudah tiba. Membuka halaman Checkup…</div>`;
-        routedToCheckup = true;
-        navigate("#/hospital/checkup/" + donorUid + "?req=" + myReqId);
-      } else if (myApp && myApp.status === "DONATING") {
-        act.innerHTML = `<a class="btn btn-primary btn-block" href="#/hospital/checkup/${donorUid}?req=${myReqId}">🩺 Input Hasil Checkup</a>`;
-        act.innerHTML += `<button class="btn btn-outline btn-block" id="btn-show-qr">🔳 Tampilkan QR Penyelesaian</button>`;
-        act.querySelector("#btn-show-qr").onclick = () => {
-          const div = document.createElement("div");
-          div.innerHTML = `<p class="muted center">Minta pendonor scan QR ini setelah selesai mendonor.</p><div id="hqr" class="center"></div>`;
-          renderQR(div.querySelector("#hqr"), HOSPITAL_QR_PREFIX + App.user.uid, 240);
-          modal({ title: "QR Penyelesaian Donasi", body: div, actions: [{ label: "Tutup" }] });
-        };
-      } else {
-        // walk-in / tanpa request aktif — catat checkin offline
-        act.innerHTML = `<button class="btn btn-outline btn-block" id="btn-walkin">Catat Kedatangan (Walk-in)</button>`;
-        act.querySelector("#btn-walkin").onclick = async () => {
-          const now = Date.now();
-          await db.ref("checkins/" + donorUid).set({
-            donorUid, donorName: user.name, bloodType: user.bloodType,
-            hospitalId: App.user.uid, hospitalName: App.profile.name,
-            requestId: "", arriveTime: fmtTime(now), arrivedAt: now, status: "ARRIVED",
-          });
-          toast("Kedatangan walk-in dicatat.", "success");
-          routedToCheckup = true;
-          navigate("#/hospital/checkup/" + donorUid);
-        };
-      }
-    } catch (e) { toast("Gagal: " + e.message, "error"); }
+  function stopScanner() {
+    if (App.qrStop) { try { App.qrStop(); } catch (e) {} App.qrStop = null; }
+    if (btn) { btn.disabled = false; btn.textContent = "📷 Mulai Scan"; }
   }
 
-  // Dari halaman antrean: UID pendonor terpilih sudah diisi otomatis,
-  // tetapi tetap perlu scan/konfirmasi agar halaman Checkup hanya terbuka
-  // setelah QR pendonor benar-benar diproses.
-  if (presetDonor) manual.value = presetDonor;
+  function setUidSource(message, tone = "") {
+    if (!sourceEl) return;
+    sourceEl.textContent = message;
+    sourceEl.className = "uid-source" + (tone ? " " + tone : "");
+  }
+
+  let allowedUids = new Set();
+  let allowedLoaded = !fromReq;
+  let allowedLoadError = false;
+  let verifying = false;
+
+  // Validasi UID harus cocok persis (setelah trim) dengan pendonor terpilih /
+  // pendonor aktif pada siaran yang sedang dibuka. Ini mencegah operator RS
+  // melanjutkan checkup untuk UID yang salah ketik atau bukan bagian siaran.
+  function evaluateUid() {
+    const value = manual.value.trim();
+    if (!allowedLoaded) {
+      return { ok: false, message: "⏳ Memuat data pendonor pada siaran ini…", tone: "" };
+    }
+    if (!value) {
+      return {
+        ok: false,
+        message: "Masukkan UID pendonor terlebih dahulu. Tombol aktif otomatis bila UID cocok dengan pendonor pada siaran ini.",
+        tone: "warn",
+      };
+    }
+    if (!fromReq) {
+      return {
+        ok: true,
+        message: "UID akan diverifikasi saat melanjutkan ke Checkup. Kamera bersifat opsional.",
+        tone: "manual",
+      };
+    }
+    if (allowedLoadError && !allowedUids.size) {
+      return {
+        ok: false,
+        message: "Gagal memuat data pendonor siaran. Muat ulang halaman lalu coba lagi.",
+        tone: "danger",
+      };
+    }
+    if (allowedUids.has(value)) {
+      return selectedDonor && value === selectedDonor
+        ? { ok: true, message: "🔖 UID cocok dengan pendonor terpilih pada siaran ini (bukan hasil pemindaian kamera).", tone: "selected" }
+        : { ok: true, message: "✅ UID cocok dengan pendonor aktif pada siaran ini.", tone: "ok" };
+    }
+    return {
+      ok: false,
+      message: "⚠️ UID tidak sesuai dengan pendonor terpilih/aktif pada siaran ini. Periksa kembali UID pada tiket pendonor.",
+      tone: "danger",
+    };
+  }
+
+  function refreshUidState() {
+    const state = evaluateUid();
+    if (!verifying && !routedToCheckup) {
+      btnContinue.disabled = !state.ok;
+      btnContinue.className = state.ok
+        ? "btn btn-primary btn-block btn-lg"
+        : "btn btn-muted btn-block btn-lg";
+    }
+    setUidSource(state.message, state.tone);
+    return state.ok;
+  }
+
+  manual.addEventListener("input", refreshUidState);
+  manual.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); continueToCheckup(); }
+  });
+  if (selectedDonor) manual.value = selectedDonor;
+  refreshUidState();
+
+  // Muat daftar UID yang valid untuk siaran ini: pendonor terpilih + pelamar
+  // yang sudah disetujui/sedang menuju RS/checkup (bukan PENDING).
+  if (fromReq) {
+    readNodes([
+      { key: ["applicants"], path: "applicants/" + fromReq },
+      { key: ["request"], path: "emergency_requests/" + fromReq },
+    ]).then(root => {
+      const req = root.request || null;
+      const apps = root.applicants || {};
+      const ownsRequest = !req || !req.hospitalId || req.hospitalId === App.user.uid;
+      if (ownsRequest) {
+        if (req && req.selectedDonorUid) allowedUids.add(String(req.selectedDonorUid).trim());
+        Object.entries(apps).forEach(([dUid, a]) => {
+          if (a && ["APPROVED", "ARRIVED", "DONATING"].includes(a.status)) allowedUids.add(dUid);
+        });
+        if (!selectedDonor && req && req.selectedDonorUid) {
+          selectedDonor = String(req.selectedDonorUid).trim();
+          if (!manual.value.trim()) manual.value = selectedDonor;
+        }
+      }
+      allowedLoaded = true;
+      refreshUidState();
+    }).catch(() => {
+      allowedLoadError = true;
+      allowedLoaded = true;
+      refreshUidState();
+    });
+  }
+
+  btn.onclick = () => {
+    btn.disabled = true;
+    btn.textContent = "Kamera aktif…";
+    setUidSource("Kamera aktif — arahkan ke QR tiket pendonor. Bila kamera gagal, gunakan UID manual di bawah.", "");
+    App.qrStop = startQrScanner(page.querySelector("#scan-video"), (data) => {
+      const uid = String(data || "").trim();
+      if (!uid) return;
+      if (App.qrStop) { try { App.qrStop(); } catch (e) {} App.qrStop = null; }
+      if (btn) { btn.disabled = false; btn.textContent = "📷 Mulai Scan"; }
+      manual.value = uid;
+      if (!refreshUidState()) {
+        showScanError("UID hasil pemindaian tidak sesuai dengan pendonor terpilih/aktif pada siaran ini.");
+        toast("UID QR tidak cocok dengan siaran ini.", "error");
+        return;
+      }
+      setUidSource("📷 UID diterima dari pemindaian QR kamera. Membuka halaman Checkup…", "camera");
+      continueToCheckup();
+    }, (err) => {
+      App.qrStop = null;
+      if (btn) { btn.disabled = false; btn.textContent = "📷 Coba Scan Lagi"; }
+      const msg = (err && err.message) ? err.message : "perangkat tidak mendukung kamera";
+      setUidSource(`⚠️ Kamera tidak dapat diakses (${msg}). Tidak masalah — masukkan UID pendonor manual di bawah, lalu tekan tombol Verifikasi UID & Lanjut ke Checkup.`, "warn");
+      toast("Kamera tidak tersedia. Alur Checkup tetap dapat dilanjutkan lewat UID manual.", "info");
+    });
+  };
+
+  async function resolveDonorContext(donorUid) {
+    const root = await readNodes([
+      { key: ["Users", donorUid], path: "Users/" + donorUid },
+      { key: ["applicants"], path: "applicants" },
+      { key: ["emergency_requests"], path: "emergency_requests" },
+    ]);
+    const user = (root.Users || {})[donorUid];
+    const apps = root.applicants || {};
+    const reqs = root.emergency_requests || {};
+    const activeStatuses = ["APPROVED", "ARRIVED", "DONATING"];
+    let myReqId = null, myApp = null, terminalApp = null, terminalReqId = null;
+
+    // Bila berasal dari antrean, prioritaskan siaran tersebut.
+    if (fromReq && apps[fromReq] && apps[fromReq][donorUid] &&
+        reqs[fromReq] && reqs[fromReq].hospitalId === App.user.uid) {
+      const a = apps[fromReq][donorUid];
+      if (activeStatuses.includes(a.status)) { myReqId = fromReq; myApp = a; }
+      else { terminalReqId = fromReq; terminalApp = a; }
+    }
+    if (!myApp) {
+      for (const reqId in apps) {
+        const a = apps[reqId][donorUid];
+        const req = reqs[reqId];
+        if (!a || !req || req.hospitalId !== App.user.uid) continue;
+        if (activeStatuses.includes(a.status)) { myReqId = reqId; myApp = a; break; }
+        if (!terminalApp) { terminalReqId = reqId; terminalApp = a; }
+      }
+    }
+    return { user, myReqId, myApp, terminalApp, terminalReqId };
+  }
+
+  function showScanError(message) {
+    resEl.innerHTML = `<div class="banner danger">${esc(message)}</div>`;
+  }
+
+  async function hospitalConfirmArrival(donorUid, user, requestId) {
+    const now = Date.now();
+    await db.ref("applicants/" + requestId + "/" + donorUid).update({
+      status: "ARRIVED", arriveTime: fmtTime(now), arrivedAt: now,
+    });
+    await db.ref("emergency_requests/" + requestId + "/selectedDonorUid").set(donorUid);
+    await db.ref("checkins/" + donorUid).set({
+      donorUid, donorName: user.name, bloodType: user.bloodType,
+      hospitalId: App.user.uid, hospitalName: App.profile.name,
+      requestId, arriveTime: fmtTime(now), arrivedAt: now, status: "ARRIVED",
+    });
+    await appendHospitalMessage(App.user.uid, App.profile.name, donorUid, user.name, requestId,
+      `✅ Kedatangan Anda dikonfirmasi pukul ${fmtTime(now)}. Silakan menuju ruang pemeriksaan.`);
+  }
+
+  async function continueToCheckup() {
+    if (routedToCheckup || verifying) return;
+    const donorUid = manual.value.trim();
+    if (!refreshUidState()) { manual.focus(); return; }
+    verifying = true;
+    btnContinue.disabled = true;
+    btnContinue.textContent = "Memverifikasi…";
+    try {
+      const ctx = await resolveDonorContext(donorUid);
+      const user = ctx.user;
+      if (!user) { showScanError("Pendonor dengan UID tersebut tidak ditemukan di sistem."); return; }
+      if (user.role !== "DONOR") { showScanError("Akun ini bukan akun pendonor."); return; }
+
+      if (ctx.myApp && ctx.myReqId) {
+        if (ctx.myApp.status === "APPROVED") {
+          await hospitalConfirmArrival(donorUid, user, ctx.myReqId);
+          toast("Kedatangan pendonor dikonfirmasi. Membuka halaman Checkup…", "success");
+        }
+        stopScanner();
+        routedToCheckup = true;
+        navigate(`#/hospital/checkup/${encodeURIComponent(donorUid)}?req=${encodeURIComponent(ctx.myReqId)}`);
+        return;
+      }
+
+      if (ctx.terminalApp) {
+        showScanError(`Pendonor ini sudah tidak aktif pada siaran Anda (status: ${statusLabel(ctx.terminalApp.status)}). Pilih pendonor lain dari antrean.`);
+        return;
+      }
+
+      // Pendonor valid tanpa pengajuan aktif → catat sebagai walk-in agar
+      // halaman Checkup tetap dapat dibuka (kamera tidak selalu tersedia).
+      const now = Date.now();
+      await db.ref("checkins/" + donorUid).set({
+        donorUid, donorName: user.name, bloodType: user.bloodType,
+        hospitalId: App.user.uid, hospitalName: App.profile.name,
+        requestId: "", arriveTime: fmtTime(now), arrivedAt: now, status: "ARRIVED",
+      });
+      toast("Kedatangan walk-in dicatat. Membuka halaman Checkup…", "success");
+      stopScanner();
+      routedToCheckup = true;
+      navigate(`#/hospital/checkup/${encodeURIComponent(donorUid)}`);
+    } catch (e) {
+      showScanError("Gagal memverifikasi UID: " + (e.message || e));
+      toast("Gagal memverifikasi UID pendonor.", "error");
+    } finally {
+      verifying = false;
+      if (!routedToCheckup && btnContinue.isConnected) {
+        btnContinue.textContent = "✅ Verifikasi UID & Lanjut ke Checkup";
+        refreshUidState();
+      }
+    }
+  }
+
+  btnContinue.onclick = () => continueToCheckup();
 });
 
 // pesan otomatis RS ke chat — dienkripsi seperti pesan biasa agar konsisten
@@ -1464,6 +1617,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
   const donorUid = params[0];
   const reqId = (query && query.req) || "";
   const page = renderShell(view);
+  page.classList.add("page-checkup");
   const uid = App.user.uid;
   let rendered = false;
 
@@ -1509,17 +1663,19 @@ registerRoute("hospital/checkup", (view, params, query) => {
         <p><strong>${esc(donor.name)}</strong> <span class="blood-pill sm ${String(donor.bloodType).replace("+","pos").replace("-","neg")}">${esc(donor.bloodType)}</span> · <span id="ck-status">${statusBadge(st)}</span></p>
         <form id="ck" class="form">
           <div class="grid3">
-            <label class="field"><span>Sistolik (mmHg)</span><input class="input ckf" id="ck-sys" type="number" required></label>
-            <label class="field"><span>Diastolik (mmHg)</span><input class="input ckf" id="ck-dia" type="number" required></label>
-            <label class="field"><span>Hemoglobin (g/dL)</span><input class="input ckf" id="ck-hb" type="number" step="0.1" required></label>
-            <label class="field"><span>Nadi (bpm)</span><input class="input ckf" id="ck-pulse" type="number" required></label>
-            <label class="field"><span>Suhu (°C)</span><input class="input ckf" id="ck-temp" type="number" step="0.1" required></label>
-            <label class="field"><span>Berat hari ini (kg)</span><input class="input ckf" id="ck-wt" type="number" step="0.1" required></label>
+            <label class="field"><span>Sistolik (mmHg)</span><input class="input ckf" id="ck-sys" type="number" placeholder="Contoh: 120 (90–140)" required></label>
+            <label class="field"><span>Diastolik (mmHg)</span><input class="input ckf" id="ck-dia" type="number" placeholder="Contoh: 80 (60–90)" required></label>
+            <label class="field"><span>Hemoglobin (g/dL)</span><input class="input ckf" id="ck-hb" type="number" step="0.1" placeholder="Contoh: 13.5 (min. 12.5)" required></label>
+            <label class="field"><span>Nadi (bpm)</span><input class="input ckf" id="ck-pulse" type="number" placeholder="Contoh: 75 (60–100)" required></label>
+            <label class="field"><span>Suhu (°C)</span><input class="input ckf" id="ck-temp" type="number" step="0.1" placeholder="Contoh: 36.5 (36.0–37.5)" required></label>
+            <label class="field"><span>Berat hari ini (kg)</span><input class="input ckf" id="ck-wt" type="number" step="0.1" placeholder="Contoh: 60 (min. 45)" required></label>
           </div>
           <label class="check"><input type="checkbox" id="ck-fit"> Kondisi fisik pendonor fit &amp; tidak mengonsumsi obat</label>
-          <label class="field"><span>Catatan (opsional)</span><textarea class="input" id="ck-notes" rows="2"></textarea></label>
+          <label class="field"><span>Catatan (opsional)</span><textarea class="input" id="ck-notes" rows="2" placeholder="Tambahkan catatan medis pemeriksaan fisik bila ada..."></textarea></label>
           <div class="banner" id="ck-eval"><strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom untuk mengaktifkan tombol aksi.</small></div>
-          <button type="button" class="btn btn-muted btn-block btn-lg" id="ck-submit" disabled>Isi Data Checkup Lengkap</button>
+          <div class="checkup-actions">
+            <button type="button" class="btn btn-muted btn-block btn-lg" id="ck-submit" disabled>Isi Data Checkup Lengkap</button>
+          </div>
         </form>
       </div></div>`;
 
@@ -1536,9 +1692,9 @@ registerRoute("hospital/checkup", (view, params, query) => {
       if (vals.some(v => !v)) { evalEl.className = "banner warn"; evalEl.innerHTML = "<strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom pemeriksaan di atas untuk mengaktifkan tombol aksi.</small>"; submit.disabled = true; submit.className = "btn btn-muted btn-block btn-lg"; submit.textContent = "Isi Data Checkup Lengkap"; return; }
       const sys = +vals[0], dia = +vals[1], hb = +vals[2], pulse = +vals[3], temp = +vals[4], wt = +vals[5];
       reasons = [];
-      if (sys < 110 || sys > 160 || dia < 70 || dia > 100) reasons.push(`Tekanan darah ${sys}/${dia} mmHg di luar batas normal (110–160 / 70–100 mmHg).`);
-      if (hb < 12.5 || hb > 17.0) reasons.push(`Kadar Hemoglobin ${hb} g/dL di luar syarat donor (12.5 – 17.0 g/dL).`);
-      if (pulse < 50 || pulse > 100) reasons.push(`Denyut nadi ${pulse} bpm di luar rentang normal (50 – 100 bpm).`);
+      if (sys < 90 || sys > 140 || dia < 60 || dia > 90) reasons.push(`Tekanan darah ${sys}/${dia} mmHg di luar batas normal (90–140 / 60–90 mmHg).`);
+      if (hb < 12.5) reasons.push(`Kadar Hemoglobin ${hb} g/dL di bawah syarat donor (min. 12.5 g/dL).`);
+      if (pulse < 60 || pulse > 100) reasons.push(`Denyut nadi ${pulse} bpm di luar rentang normal (60 – 100 bpm).`);
       if (temp < 36.0 || temp > 37.5) reasons.push(`Suhu tubuh ${temp} °C di luar batas aman (36.0 – 37.5 °C).`);
       if (wt < 45) reasons.push(`Berat badan ${wt} kg kurang dari batas minimal 45 kg.`);
       if (!page.querySelector("#ck-fit").checked) reasons.push("Kondisi fisik pendonor sedang tidak fit atau baru mengonsumsi obat.");
@@ -1575,20 +1731,8 @@ registerRoute("hospital/checkup", (view, params, query) => {
       const doSave = async () => {
         await db.ref("checkupResults/" + donorUid + "/" + now).set(record);
         if (eligible) {
-          // Tutup kasus: donor berhasil, siaran darurat ditutup dan disembunyikan.
-          if (reqId) {
-            await db.ref("applicants/" + reqId + "/" + donorUid).update({
-              status: "COMPLETED", completedAt: now,
-            });
-            const refCount = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
-            const cur = (await refCount.once("value")).val() || 0;
-            await refCount.set(Math.max(0, cur - 1));
-            await db.ref("emergency_requests/" + reqId).update({
-              status: "COMPLETED", completedAt: now, selectedDonorUid: null, donorOnWayCount: 0,
-            });
-            await db.ref("broadcast_notifications/" + reqId).remove();
-          }
-          await db.ref("checkins/" + donorUid).update({ status: "COMPLETED", completedAt: now });
+          // Tutup kasus: tulis riwayat & status pemulihan lebih dulu agar layar
+          // pendonor sudah memiliki data saat berpindah ke halaman terima kasih.
           await db.ref("donorHistory/" + donorUid).push({
             hospitalId: uid, hospitalName: App.profile.name,
             bloodType: donor.bloodType || (req && req.bloodType) || "-",
@@ -1596,41 +1740,86 @@ registerRoute("hospital/checkup", (view, params, query) => {
             requestId: reqId || "", status: "BERHASIL",
           });
           await db.ref("Users/" + donorUid).update({
-            totalDonation: (donor.totalDonation || 0) + 1,
-            lastDonationDate: fmtDate(now),
+            totalDonation: Number(donor.totalDonation || 0) + 1,
+            ...donorPostDonationState(now),
           });
+          if (reqId) {
+            await db.ref("applicants/" + reqId + "/" + donorUid).update({
+              status: "COMPLETED", completedAt: now,
+            });
+            await db.ref("emergency_requests/" + reqId).update({
+              status: "COMPLETED", completedAt: now, selectedDonorUid: null, donorOnWayCount: 0,
+            });
+            await db.ref("broadcast_notifications/" + reqId).remove();
+
+            // Kuota siaran sudah terpenuhi: tutup semua pelamar lain yang masih
+            // aktif agar tidak tertinggal di beranda mereka sebagai "Menunggu
+            // Persetujuan" dan tidak memblokir pendaftaran di siaran lain.
+            // Baca ulang node pelamar agar pendaftar yang masuk setelah halaman
+            // checkup dibuka juga ikut dibersihkan.
+            const otherApps = ((await db.ref("applicants/" + reqId).once("value")).val()) ||
+              ((root.applicants || {})[reqId]) || {};
+            for (const [otherUid, otherApp] of Object.entries(otherApps)) {
+              if (!otherApp || otherUid === donorUid) continue;
+              if (!["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(otherApp.status)) continue;
+              const otherName = otherApp.donorName || "Pendonor";
+              const closeReason = "Siaran darurat ini telah terpenuhi oleh pendonor lain. Pendaftaran Anda ditutup tanpa penalti kelayakan.";
+              try {
+                await db.ref("applicants/" + reqId + "/" + otherUid).update({
+                  status: "CANCELLED", cancelledAt: now, cancellationReason: closeReason,
+                });
+                const otherCheckin = (await db.ref("checkins/" + otherUid).once("value")).val();
+                if (otherCheckin && (!otherCheckin.requestId || otherCheckin.requestId === reqId)) {
+                  await db.ref("checkins/" + otherUid).remove();
+                }
+                await db.ref("donorHistory/" + otherUid).push({
+                  hospitalId: uid, hospitalName: App.profile.name,
+                  bloodType: otherApp.bloodType || (req && req.bloodType) || "-",
+                  date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
+                  requestId: reqId, status: "DIBATALKAN", rejectionReason: closeReason,
+                });
+                await appendHospitalMessage(uid, App.profile.name, otherUid, otherName, reqId,
+                  `🙏 Siaran darurat di ${App.profile.name || "rumah sakit"} telah terpenuhi oleh pendonor lain. Pendaftaran Anda ditutup. Terima kasih atas kesediaan Anda.`).catch(() => {});
+              } catch (e) {
+                // Jangan gagalkan penutupan kasus utama hanya karena satu
+                // pembersihan pelamar lain mengalami kendala jaringan.
+              }
+            }
+          }
+          await db.ref("checkins/" + donorUid).update({ status: "COMPLETED", completedAt: now });
           await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
             "🎉 Terima kasih telah mendonorkan darah Anda! Kasus donasi dinyatakan selesai. " +
             "Silakan istirahat, banyak minum air putih, dan konsumsi makanan bergizi. Hindari aktivitas berat selama 24 jam.");
           toast("Donor selesai — kasus ditutup dan riwayat tercatat.", "success");
         } else {
           // Cari pendonor lain: keluarkan dari antrean, siaran tetap aktif.
-          if (reqId) {
-            await db.ref("applicants/" + reqId + "/" + donorUid).update({
-              status: "NOT_ELIGIBLE", notEligibleAt: now,
-              rejectionReason: reasons.join(" "),
-            });
-            const refCount = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
-            const cur = (await refCount.once("value")).val() || 0;
-            await refCount.set(Math.max(0, cur - 1));
-            await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").remove();
-          }
+          const reasonText = reasons.join(" ");
           await db.ref("checkins/" + donorUid).update({
-            status: "NOT_ELIGIBLE", notEligibleAt: now, rejectionReason: reasons.join(" "),
-          });
-          await db.ref("Users/" + donorUid).update({
-            offlineDeferralUntil: now + 24 * 3600 * 1000,
-            offlineDeferralReason: "Belum lolos pemeriksaan kesehatan pra-donor",
+            status: "NOT_ELIGIBLE", notEligibleAt: now, rejectionReason: reasonText,
           });
           await db.ref("donorHistory/" + donorUid).push({
             hospitalId: uid, hospitalName: App.profile.name,
             bloodType: donor.bloodType || "-",
             date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
             requestId: reqId || "", status: "GAGAL",
-            rejectionReason: reasons.join(" "),
+            rejectionReason: reasonText,
           });
+          await db.ref("Users/" + donorUid).update({
+            ...donorDeferralState(`Belum lolos pemeriksaan kesehatan pra-donor. ${reasonText}`, now),
+          });
+          if (reqId) {
+            // Hapus dari antrean broadcast dan kosongkan panel "Pendonor Terpilih".
+            // Siaran darurat TIDAK ditutup agar RS dapat memilih pendonor lain.
+            await db.ref("applicants/" + reqId + "/" + donorUid).update({
+              status: "NOT_ELIGIBLE", notEligibleAt: now, rejectionReason: reasonText,
+            });
+            const refCount = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
+            const cur = (await refCount.once("value")).val() || 0;
+            await refCount.set(Math.max(0, cur - 1));
+            await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").remove();
+          }
           await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
-            `🙏 Mohon maaf, hasil pemeriksaan menunjukkan Anda belum dapat mendonorkan darah saat ini. ${reasons.join(" ")} Anda dapat mencoba kembali setelah 24 jam. Terima kasih atas niat baik Anda.`);
+            `🙏 Mohon maaf, hasil pemeriksaan menunjukkan Anda belum dapat mendonorkan darah saat ini. ${reasonText} Anda dapat mencoba kembali setelah 24 jam. Terima kasih atas niat baik Anda.`);
           toast("Pendonor dikeluarkan dari antrean. Siaran tetap aktif.", "info");
         }
         navigate(eligible ? "#/hospital" : (reqId ? "#/hospital/applicants/" + reqId : "#/hospital"));

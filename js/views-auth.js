@@ -109,6 +109,16 @@ async function isPhoneTaken(phone) {
   }
 }
 
+// Navigasi wizard registrasi. Sengaja memakai tautan hash langsung (bukan
+// handler async) agar tombol Kembali/Batalkan merespons pada klik pertama.
+function registrationNavHTML(backHref, cancelHref, cancelLabel = "Batalkan") {
+  return `
+    <div class="reg-nav">
+      <a class="btn btn-outline btn-sm" href="${esc(backHref)}">← Kembali</a>
+      <a class="btn btn-ghost btn-sm" href="${esc(cancelHref)}">${esc(cancelLabel)}</a>
+    </div>`;
+}
+
 // ---------------------------------------------------------------- Registrasi PENDONOR
 function renderDonorRegister(view, stepStr) {
   const step = Math.min(3, Math.max(1, parseInt(stepStr || "1", 10)));
@@ -159,7 +169,8 @@ function renderDonorStep1(body) {
           <input class="input" id="d-weight" type="number" min="30" max="200" placeholder="contoh: 65" required></label>
       </div>
       <button class="btn btn-primary btn-block" type="submit">Buat Akun & Lanjut</button>
-    </form>`;
+    </form>
+    ${registrationNavHTML("#/register", "#/register", "Batalkan Pendaftaran")}`;
 
   const pwCtl = bindPasswordPair(body, "d-pass");
   bindCountryCodeControls(body);
@@ -234,7 +245,8 @@ function renderDonorStep2(body) {
         <div class="photo-preview" id="ktp-preview"></div>
       </label>
       <button class="btn btn-primary btn-block" type="submit">Simpan Alamat & Lanjut</button>
-    </form>`;
+    </form>
+    ${registrationNavHTML("#/register/donor/1", "#/home", "Batalkan & ke Beranda")}`;
 
   ["#a-province", "#a-city", "#a-district", "#a-village"].forEach(sel => {
     bindCleanInput(body.querySelector(sel), cleanRegionName);
@@ -300,7 +312,8 @@ function renderDonorStep3(body) {
         <small class="hint">Kosongkan bila belum pernah mendonor</small>
       </label>
       <button class="btn btn-primary btn-block" type="submit">Selesaikan Pendaftaran</button>
-    </form>`;
+    </form>
+    ${registrationNavHTML("#/register/donor/2", "#/home", "Batalkan & ke Beranda")}`;
 
   body.querySelector("#s-selfie").onchange = (e) => {
     const f = e.target.files[0];
@@ -368,7 +381,8 @@ function renderHospStep1(body) {
           <input class="input" id="h-close" type="time" value="21:00" required></label>
       </div>
       <button class="btn btn-primary btn-block" type="submit">Buat Akun & Lanjut</button>
-    </form>`;
+    </form>
+    ${registrationNavHTML("#/register", "#/register", "Batalkan Pendaftaran")}`;
 
   const pwCtl = bindPasswordPair(body, "h-pass");
   bindCountryCodeControls(body);
@@ -441,7 +455,8 @@ function renderHospStep2(body) {
         <label class="field"><span>Kode Pos</span><input class="input" id="a-postal" value="${v("addressPostal")}" inputmode="numeric" pattern="[0-9]{5}" placeholder="contoh: 40151" required></label>
       </div>
       <button class="btn btn-primary btn-block" type="submit">Simpan Alamat & Lanjut</button>
-    </form>`;
+    </form>
+    ${registrationNavHTML("#/register/hospital/1", "#/hospital", "Batalkan & ke Beranda")}`;
 
   ["#a-province", "#a-city", "#a-district", "#a-village"].forEach(sel => {
     bindCleanInput(body.querySelector(sel), cleanRegionName);
@@ -502,7 +517,8 @@ function renderHospStep3(body) {
           <label class="field"><span>${b}</span><input class="input avg" data-b="${b}" type="number" min="0" max="50" placeholder="0"></label>`).join("")}
       </div>
       <button class="btn btn-primary btn-block" type="submit">Selesaikan Pendaftaran</button>
-    </form>`;
+    </form>
+    ${registrationNavHTML("#/register/hospital/2", "#/hospital", "Batalkan & ke Beranda")}`;
 
   body.querySelector("#h-license-photo").onchange = (e) => {
     const f = e.target.files[0];

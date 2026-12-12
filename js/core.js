@@ -433,23 +433,33 @@ function urgencyBadge(urg) {
   const [label, cls] = map[urg] || map.LOW;
   return `<span class="badge ${cls}">${label}</span>`;
 }
+const STATUS_META = {
+  PENDING: ["Menunggu Persetujuan", "badge-mid"],
+  APPROVED: ["Disetujui — Menuju RS", "badge-info"],
+  ARRIVED: ["Sudah Tiba di RS", "badge-info"],
+  DONATING: ["Sedang Proses Donor", "badge-urgent"],
+  COMPLETED: ["Berhasil", "badge-ok"],
+  NOT_ELIGIBLE: ["Tidak Layak", "badge-urgent"],
+  CANCELLED: ["Dibatalkan", "badge-low"],
+  REJECTED: ["Ditolak", "badge-urgent"],
+  ACTIVE: ["Aktif", "badge-urgent"],
+  FULFILLED: ["Berhasil", "badge-ok"],
+  BERHASIL: ["Berhasil", "badge-ok"],
+  GAGAL: ["Tidak Layak / Gagal", "badge-urgent"],
+  DIBATALKAN: ["Dibatalkan", "badge-low"],
+  DITOLAK: ["Ditolak", "badge-urgent"],
+  VERIFIED: ["Terverifikasi", "badge-ok"],
+  EXPIRED: ["Kedaluwarsa", "badge-low"],
+  INACTIVE: ["Tidak Aktif", "badge-low"],
+};
+
+function statusLabel(status) {
+  const key = String(status == null ? "" : status).toUpperCase();
+  return (STATUS_META[key] || [status || "-"])[0];
+}
+
 function statusBadge(status) {
-  const map = {
-    PENDING: ["Menunggu Persetujuan", "badge-mid"],
-    APPROVED: ["Disetujui — Menuju RS", "badge-info"],
-    ARRIVED: ["Sudah Tiba di RS", "badge-info"],
-    DONATING: ["Sedang Proses Donor", "badge-urgent"],
-    COMPLETED: ["Berhasil", "badge-ok"],
-    NOT_ELIGIBLE: ["Tidak Layak", "badge-urgent"],
-    CANCELLED: ["Dibatalkan", "badge-low"],
-    REJECTED: ["Ditolak", "badge-urgent"],
-    ACTIVE: ["Aktif", "badge-urgent"],
-    FULFILLED: ["Berhasil", "badge-ok"],
-    BERHASIL: ["Berhasil", "badge-ok"],
-    GAGAL: ["Tidak Layak / Gagal", "badge-urgent"],
-    DIBATALKAN: ["Dibatalkan", "badge-low"],
-    DITOLAK: ["Ditolak", "badge-urgent"],
-  };
-  const [label, cls] = map[status] || [status || "-", "badge-low"];
+  const key = String(status == null ? "" : status).toUpperCase();
+  const [label, cls] = STATUS_META[key] || [status || "-", "badge-low"];
   return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
