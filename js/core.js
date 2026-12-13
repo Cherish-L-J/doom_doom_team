@@ -95,6 +95,33 @@ function navigate(hash, replace = false) {
   else location.hash = hash;
 }
 
+// Lacak perpindahan halaman internal agar tombol "← Kembali" aman dipakai:
+// bila halaman dibuka langsung (bookmark/tautan luar) tanpa riwayat internal,
+// tombol memakai rute fallback alih-alih history.back() yang bisa keluar aplikasi.
+let _lastRenderedHash = null;
+let _hasInAppHistory = false;
+function noteRouteVisit() {
+  const current = location.hash || "#/";
+  if (_lastRenderedHash !== null && _lastRenderedHash !== current) _hasInAppHistory = true;
+  _lastRenderedHash = current;
+}
+function goBack(fallbackHash) {
+  if (_hasInAppHistory) window.history.back();
+  else navigate(fallbackHash || "#/", true);
+}
+// Tombol kembali standar (gaya outline sekunder) untuk header/action bar halaman.
+function backButtonHTML(fallbackHash, opts = {}) {
+  const label = opts.label || "← Kembali";
+  const cls = opts.className || "btn btn-outline btn-sm";
+  return `<button type="button" class="${cls}" data-back="${esc(fallbackHash || "#/")}" aria-label="Kembali ke halaman sebelumnya">${esc(label)}</button>`;
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest("[data-back]") : null;
+  if (!btn) return;
+  e.preventDefault();
+  goBack(btn.getAttribute("data-back") || "#/");
+});
+
 // Keluar dari sesi tamu sebelum membuka login/daftar. Tanpa ini, guard rute
 // tamu akan mengembalikan pengguna ke feed sebelum form auth sempat tampil.
 function gotoAuthentication(hash) {
@@ -117,10 +144,12 @@ function parseHash() {
 }
 
 function matchRoute(parts) {
+  // "dashboard" adalah istilah lama untuk beranda pendonor; perlakukan sebagai home.
+  const normalized = parts[0] === "dashboard" ? ["home", ...parts.slice(1)] : parts;
   // coba prefix terpanjang dulu: /hospital/applicants/ID → "hospital/applicants" + params [ID]
-  for (let i = parts.length; i >= 1; i--) {
-    const key = parts.slice(0, i).join("/");
-    if (ROUTES[key]) return { key, params: parts.slice(i) };
+  for (let i = normalized.length; i >= 1; i--) {
+    const key = normalized.slice(0, i).join("/");
+    if (ROUTES[key]) return { key, params: normalized.slice(i) };
   }
   return { key: "home", params: [] };
 }
@@ -169,6 +198,7 @@ function runRoute() {
 
   const fn = ROUTES[matched.key];
   window.scrollTo(0, 0);
+  noteRouteVisit();
   fn(view, params, query);
 }
 

@@ -2232,7 +2232,7 @@ window.__routeToUid = (hospitalUid) => {
 registerRoute("hospital/requests", (view) => {
   const page = renderShell(view);
   const uid = App.user.uid;
-  page.innerHTML = `<div class="section-head"><h3>🚨 Semua Siaran Saya</h3></div><div id="hr" class="feed"></div>`;
+  page.innerHTML = `<div class="section-head"><h3>🚨 Semua Siaran Saya</h3>${backButtonHTML("#/hospital")}</div><div id="hr" class="feed"></div>`;
   onValue(db.ref("emergency_requests").orderByChild("hospitalId").equalTo(uid), (snap) => {
     const reqs = snap.val() || {};
     const list = Object.entries(reqs).sort((a, b) => (b[1].timestamp || 0) - (a[1].timestamp || 0));

@@ -414,12 +414,14 @@ async function applyToRequest(reqId, r) {
 registerRoute("waiting", (view, params) => {
   const reqId = params[0], uid = App.user.uid;
   const page = renderShell(view);
-  page.innerHTML = `<div class="card"><div class="card-inner center waiting-box">
-    <div class="pulse-ring"><span>🩸</span></div>
-    <h3>Menunggu Persetujuan</h3>
-    <p class="muted" id="w-hosp"></p>
-    <p class="muted" id="w-status"></p>
-  </div></div>`;
+  page.innerHTML = `
+    <div class="section-head">${backButtonHTML("#/dashboard")}</div>
+    <div class="card"><div class="card-inner center waiting-box">
+      <div class="pulse-ring"><span>🩸</span></div>
+      <h3>Menunggu Persetujuan</h3>
+      <p class="muted" id="w-hosp"></p>
+      <p class="muted" id="w-status"></p>
+    </div></div>`;
 
   onValue(db.ref("applicants/" + reqId + "/" + uid), (snap) => {
     const a = snap.val();
@@ -860,7 +862,10 @@ registerRoute("history", (view) => {
   const uid = App.user.uid;
   const page = renderShell(view);
   page.innerHTML = `
-    <div class="section-head"><h3>📜 Riwayat Donasi</h3></div>
+    <div class="section-head">
+      <h3>📜 Riwayat Donasi</h3>
+      ${backButtonHTML("#/profile")}
+    </div>
     <div id="hist-list" class="feed"></div>`;
 
   onNodes([
@@ -1141,8 +1146,11 @@ registerRoute("verify", (view) => {
     : [["Foto KTP", priv.ktpPhotoBase64], ["Selfie", priv.selfiePhotoBase64]];
 
   page.innerHTML = `
-    <div class="card"><div class="card-inner">
+    <div class="section-head">
       <h3>🪪 Status Verifikasi KYC</h3>
+      ${backButtonHTML("#/profile")}
+    </div>
+    <div class="card"><div class="card-inner">
       ${state === "true" ? `<div class="banner ok">✅ Akun Anda <strong>LULUS VERIFIKASI KYC</strong>. Terima kasih telah melengkapi seluruh dokumen.</div>` : ""}
       ${state === "false" ? `<div class="banner warn">⏳ Dokumen Anda sedang <strong>dalam peninjauan admin</strong>. Proses verifikasi biasanya 1–2 hari kerja. Anda tetap dapat menjelajah feed darurat.</div>` : ""}
       ${state === "rejected" ? `<div class="banner danger">${p.needsRevision ? "📝 Verifikasi <strong>PERLU REVISI</strong>." : "❌ Verifikasi <strong>DITOLAK</strong>."}<br><small>${esc(p.rejectionReason || p.verificationNote || "Silakan periksa kembali dokumen Anda.")}</small></div>` : ""}

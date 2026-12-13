@@ -634,7 +634,7 @@ registerRoute("hospital/history", (view, params) => {
         <h3>📜 Riwayat Siaran &amp; Donasi Masuk</h3>
         <small class="muted">Arsip siaran, pengajuan pendonor, dan donasi di ${esc(myName)}</small>
       </div>
-      <a class="btn btn-sm btn-outline" href="#/hospital">← Beranda</a>
+      ${backButtonHTML("#/profile")}
     </div>
     <section>
       <div class="section-head"><h3>🚨 Siaran &amp; Pengajuan</h3><small class="muted" id="h-req-count"></small></div>
@@ -811,7 +811,7 @@ registerRoute("hospital/create", (view) => {
         <p class="muted">Siaran darurat hanya dapat dibuat oleh rumah sakit yang sudah lolos verifikasi KYC.</p>
         ${verif.banner}
         <div class="action-row center">
-          <a class="btn btn-outline" href="#/hospital">← Kembali</a>
+          ${backButtonHTML("#/hospital", { className: "btn btn-outline" })}
           <a class="btn btn-primary" href="#/verify">Lihat Status Verifikasi</a>
         </div>
       </div></div>`;
@@ -845,8 +845,11 @@ registerRoute("hospital/create", (view) => {
   if (firstSelectable) selectedBlood = firstSelectable;
 
   page.innerHTML = `
-    <div class="card"><div class="card-inner">
+    <div class="section-head">
       <h3>🚨 Siarkan Permintaan Darah</h3>
+      ${backButtonHTML("#/hospital")}
+    </div>
+    <div class="card"><div class="card-inner">
       <p class="muted small">Siaran darurat akan tampil di feed pendonor dengan golongan darah yang kompatibel.</p>
       <form id="cr" class="form" novalidate>
         <h4 class="form-sub">Golongan darah yang dibutuhkan</h4>
