@@ -2205,12 +2205,13 @@ registerRoute("hospital/requests", (view) => {
         <div class="req-main">
           <strong>${esc(r.message || "Permintaan")}</strong>
           <small class="muted">${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)} · pendonor berjalan: ${r.donorOnWayCount || 0}</small>
-          ${urgencyBadge(r.urgency)} ${statusBadge(r.status)}
+          <small class="muted bags-progress">🩸 ${esc(broadcastProgressLabel(r))}</small>
+          ${urgencyBadge(r.urgency)} ${hospitalRequestStatusBadge(r)}
         </div>
         <div class="action-row wrap">
           ${r.status === "ACTIVE"
             ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Lihat Detail Broadcast</a>
-               <button type="button" class="btn btn-sm btn-danger" data-cancel-req="${id}">Batalkan Siaran</button>`
+               <button type="button" class="btn btn-sm btn-danger" data-cancel-req="${id}">${esc(hospitalCloseActionLabel(r))}</button>`
             : `<a class="btn btn-sm btn-outline" href="#/hospital/history/${id}">Lihat Detail</a>`}
         </div>
       </div>`).join("") : `<div class="empty">Belum ada siaran.</div>`;
@@ -2219,15 +2220,13 @@ registerRoute("hospital/requests", (view) => {
       btn.onclick = async () => {
         const reqId = btn.dataset.cancelReq;
         const r = reqs[reqId] || {};
-        if (!await confirmDialog(
-          "Batalkan siaran darurat?",
-          `Siaran ${r.bloodType || ""} (${r.bagsNeeded || 0} kantong) akan dihentikan dan pelamar aktif diberi status DIBATALKAN.`,
-          "Ya, Batalkan Siaran"
-        )) return;
+        const originalLabel = btn.textContent;
+        const reason = await promptHospitalCloseReason(r);
+        if (!reason) return;
         btn.disabled = true;
-        btn.textContent = "Membatalkan…";
-        const ok = await cancelHospitalBroadcast(reqId);
-        if (!ok && btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Siaran"; }
+        btn.textContent = "Memproses…";
+        const ok = await cancelHospitalBroadcast(reqId, { reason });
+        if (!ok && btn.isConnected) { btn.disabled = false; btn.textContent = originalLabel; }
       };
     });
   });

@@ -149,7 +149,7 @@ registerRoute("broadcast", (view, params) => {
       const active = data.status === "ACTIVE";
       const blood = String(data.bloodType || "-");
       const urgent = urgencyBadge(data.urgency);
-      const shareText = `🚨 ${active ? "DIBUTUHKAN" : "SIARAN"} DONOR DARAH ${blood} (${data.bagsNeeded || 0} kantong)\n🏥 ${data.hospitalName || "Rumah Sakit"}${data.locationLabel ? " — " + data.locationLabel : ""}${data.message ? "\n📝 " + data.message : ""}\n\n${currentUrl}`;
+      const shareText = `🚨 ${active ? "DIBUTUHKAN" : "SIARAN"} DONOR DARAH ${blood} (${broadcastTargetBags(data)} kantong)\n🏥 ${data.hospitalName || "Rumah Sakit"}${data.locationLabel ? " — " + data.locationLabel : ""}${data.message ? "\n📝 " + data.message : ""}\n\n${currentUrl}`;
       host.innerHTML = `
         <div class="card broadcast-card">
           <div class="card-inner">
@@ -163,7 +163,7 @@ registerRoute("broadcast", (view, params) => {
             </div>
 
             <div class="stat-row broadcast-stats">
-              <div class="stat"><small>Kebutuhan</small><strong>${esc(data.bagsNeeded || 0)} kantong</strong></div>
+              <div class="stat"><small>Kebutuhan (terkumpul)</small><strong>${Math.min(broadcastCollectedBags(data), broadcastTargetBags(data))} / ${broadcastTargetBags(data)} kantong</strong></div>
               <div class="stat"><small>Dibuat</small><strong>${data.timestamp ? fmtAgo(data.timestamp) : "-"}</strong></div>
               <div class="stat"><small>Status</small><strong>${active ? "Masih aktif" : esc(statusLabel(data.status))}</strong></div>
             </div>

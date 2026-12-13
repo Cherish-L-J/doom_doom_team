@@ -20,15 +20,42 @@ const PUBLIC_ROUTE_NAMES = ["login", "register", "broadcast"];
 // Dipakai oleh runRoute() di core.js untuk menahan redirect sebelum auth siap.
 window._authResolved = false;
 
+// Pulihkan sesi Mode Tamu lebih dulu (bila ada). Sesi ini murni lokal sehingga
+// tidak perlu menunggu Firebase Auth, dan mencegah kilatan halaman login.
+const _guestRestored = !!(window.GuestMode && GuestMode.restore());
+if (_guestRestored) {
+  window._authResolved = true;
+  const boot = parseHash();
+  if (boot.name === "login" || (boot.name === "register" && !boot.params.length)) {
+    navigate(defaultRouteForRole(App.profile && App.profile.role), true);
+  } else {
+    runRoute();
+  }
+}
+
 auth.onAuthStateChanged((user) => {
   window._authResolved = true;
   console.log("[Auth]", user ? "Login sebagai: " + user.uid : "Tidak ada sesi");
 
   if (user) {
+    // Akun Firebase asli selalu menang atas sesi tamu yang tersisa.
+    if (window.GuestMode && (App.isGuest || GuestMode.hasStoredSession())) {
+      GuestMode.clearSessionOnly();
+    }
+    App.isGuest = false;
+    App.guestRole = null;
     // User sudah login — muat profil dulu baru render halaman.
     // bindProfile akan memanggil runRoute() setelah profil siap dari Firebase.
     App.user = user;
     bindProfile(user.uid);
+  } else if (window.GuestMode && GuestMode.isActive()) {
+    // Tidak ada sesi Firebase, tetapi Mode Tamu aktif: pertahankan tamu.
+    const current = parseHash();
+    if (current.name === "login" || (current.name === "register" && !current.params.length)) {
+      navigate(defaultRouteForRole(App.profile && App.profile.role), true);
+    } else {
+      runRoute();
+    }
   } else {
     // Tidak ada sesi aktif — bersihkan state dan arahkan ke login,
     // kecuali user memang sedang di halaman publik (broadcast, dll.).

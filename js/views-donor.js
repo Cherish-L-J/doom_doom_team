@@ -48,6 +48,8 @@ registerRoute("home", (view) => {
   `;
 
   // Kelayakan + chip status
+  let eligTicker = null, lastUsers = {}, lastHistory = {};
+  addRouteCleanup(() => { if (eligTicker) clearInterval(eligTicker); eligTicker = null; });
   const refreshChips = (users, donorHistory) => {
     const e = DonorEligibility.evaluate(users, donorHistory, uid);
     const verif = String(App.profile.isVerified || "").toLowerCase();
@@ -57,13 +59,24 @@ registerRoute("home", (view) => {
         ? '<span class="chip chip-danger">✕ KYC Ditolak</span>'
         : '<span class="chip chip-warn">⏳ Menunggu KYC</span>';
     document.getElementById("elig-chips").innerHTML = `
-      <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}</span>
+      <span class="chip ${e.eligible ? "chip-ok" : "chip-danger"}">${e.eligible ? "✓ " : "✕ "}${esc(e.badge)}${!e.eligible && e.durationText ? ` · ${esc(e.durationText)}` : ""}</span>
       ${verifyChip}
     `;
     const detail = document.getElementById("elig-detail");
     if (!e.eligible) { detail.style.display = ""; detail.textContent = e.reason; }
     else { detail.style.display = "none"; detail.textContent = ""; }
     return e;
+  };
+
+  // Perbarui sisa durasi penangguhan secara berkala selama pendonor masih
+  // "Tidak Layak Donor" (tanpa menunggu perubahan data dari server).
+  const syncEligTicker = (e) => {
+    if (eligTicker) { clearInterval(eligTicker); eligTicker = null; }
+    if (!e || e.eligible || !e.until) return;
+    eligTicker = setInterval(() => {
+      if (Date.now() >= e.until) { clearInterval(eligTicker); eligTicker = null; }
+      refreshChips(lastUsers, lastHistory);
+    }, 30000);
   };
 
   const feedEl = page.querySelector("#feed");
@@ -78,7 +91,10 @@ registerRoute("home", (view) => {
     { key: ["emergency_requests"], path: "emergency_requests" },
     { key: ["normal_broadcasts"], path: "normal_broadcasts" },
   ], (root) => {
-    const elig = refreshChips(root.Users || {}, root.donorHistory || {});
+    lastUsers = root.Users || {};
+    lastHistory = root.donorHistory || {};
+    const elig = refreshChips(lastUsers, lastHistory);
+    syncEligTicker(elig);
     const me = (root.Users || {})[uid] || {};
     if (me.totalDonation != null) App.profile.totalDonation = me.totalDonation;
     if (me.lastDonationDate) App.profile.lastDonationDate = me.lastDonationDate;
@@ -181,6 +197,7 @@ registerRoute("home", (view) => {
         <div class="req-main">
           <strong>${esc(r.hospitalName)}</strong>
           <small>${esc(r.locationLabel || "")}</small>
+          <small class="muted bags-progress">🩸 ${esc(broadcastProgressLabel(r))}</small>
           ${urgencyBadge(r.urgency)}
           ${compatible
             ? '<span class="badge badge-ok">Golongan Anda kompatibel</span>'
@@ -262,10 +279,11 @@ registerRoute("request", (view, params) => {
             <div class="blood-pill big ${r.bloodType.replace("+","pos").replace("-","neg")}">${esc(r.bloodType)}</div>
           </div>
           <div class="stat-row">
-            <div class="stat"><small>Kebutuhan</small><strong>${r.bagsNeeded} kantong</strong></div>
+            <div class="stat"><small>Kebutuhan</small><strong>${broadcastTargetBags(r)} kantong</strong></div>
             <div class="stat"><small>Berjalan</small><strong id="rd-timer">—</strong></div>
             <div class="stat"><small>Pendonor berjalan</small><strong id="rd-onway">—</strong></div>
           </div>
+          <div class="banner info small">🩸 <strong>${esc(broadcastProgressLabel(r))}</strong></div>
           ${r.message ? `<blockquote class="note">${esc(r.message)}</blockquote>` : ""}
           <div id="rd-action"></div>
         </div>`;
@@ -309,7 +327,7 @@ registerRoute("request", (view, params) => {
       if (share) share.onclick = () => shareLinkWithFeedback({
         url: shareUrl,
         title: `Permintaan darah ${r.bloodType} — ${r.hospitalName || "Rumah Sakit"}`,
-        text: `Butuh ${r.bagsNeeded || 1} kantong darah ${r.bloodType} di ${r.hospitalName || "rumah sakit"}.`,
+        text: `Butuh ${broadcastTargetBags(r)} kantong darah ${r.bloodType} di ${r.hospitalName || "rumah sakit"}.`,
         successMessage: "Tautan siaran darurat dibagikan.",
       });
     });
@@ -416,6 +434,31 @@ registerRoute("waiting", (view, params) => {
 });
 
 // ---------------------------------------------------------------- TIKET QR
+// Kirim pesan dari pendonor ke chat RS (kebalikan appendHospitalMessage).
+async function appendDonorMessage(hospitalUid, hospitalName, donorUid, donorName, requestId, text) {
+  if (!hospitalUid) return;
+  const chatId = roomIdFor(hospitalUid, donorUid);
+  const now = Date.now();
+  let encryptedText = text;
+  try { encryptedText = await ChatCrypto.encrypt(text, chatId); } catch (e) { /* fallback plaintext */ }
+  const updates = {
+    hospitalId: hospitalUid, hospitalName: hospitalName || "",
+    donorId: donorUid, donorName: donorName || "",
+  };
+  if (requestId) updates.requestId = requestId;
+  updates.lastMessage = encryptedText;
+  updates.lastTime = now;
+  updates["unread/" + hospitalUid] = true;
+  await db.ref("chats/" + chatId).update(updates);
+  await Promise.all([
+    db.ref("userChats/" + hospitalUid + "/" + chatId).set(true),
+    db.ref("userChats/" + donorUid + "/" + chatId).set(true),
+  ]);
+  await db.ref("chats/" + chatId + "/messages").push({
+    senderId: donorUid, senderRole: "DONOR", text: encryptedText, timestamp: now, timeStr: fmtTime(now),
+  });
+}
+
 registerRoute("ticket", (view, params) => {
   const reqId = params[0], uid = App.user.uid;
   const page = renderShell(view);
@@ -478,24 +521,54 @@ registerRoute("ticket", (view, params) => {
     }).catch(() => {});
 
     el.querySelector("#tk-cancel").onclick = async () => {
-      if (!await confirmDialog("Batalkan Kehadiran?", "Apakah Anda yakin ingin membatalkan kehadiran? RS akan diberi tahu bahwa Anda tidak bisa hadir.", "Ya, Batalkan")) return;
-      const now = Date.now();
-      await db.ref("donorHistory/" + uid).push({
-        hospitalId: reqHospitalId || "",
-        hospitalName: a.hospitalName || "Rumah Sakit",
-        bloodType: a.bloodType || "-",
-        date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
-        requestId: reqId, status: "DIBATALKAN",
-        rejectionReason: "Kehadiran dibatalkan oleh pendonor sebelum proses donor berlangsung.",
+      const reason = await reasonDialog({
+        title: "Batalkan Kehadiran?",
+        message: "RS akan diberi tahu bahwa Anda tidak bisa hadir. Alasan wajib diisi agar rumah sakit memahami kondisi Anda.",
+        options: [
+          "Kondisi tubuh mendadak kurang fit",
+          "Kendala transportasi / jarak terlalu jauh",
+          "Keperluan mendesak lainnya",
+        ],
+        placeholder: "Tulis alasan pembatalan…",
+        okLabel: "Ya, Batalkan Kehadiran",
       });
-      await db.ref("checkins/" + uid).remove();
-      await db.ref("applicants/" + reqId + "/" + uid).remove();
-      // dekremen donorOnWayCount
-      const ref = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
-      const cur = (await ref.once("value")).val() || 0;
-      ref.set(Math.max(0, cur - 1));
-      toast("Kehadiran dibatalkan & dicatat di riwayat. RS telah diberi tahu.");
-      navigate("#/home");
+      if (!reason) return;
+      const btn = el.querySelector("#tk-cancel");
+      if (btn) { btn.disabled = true; btn.textContent = "Membatalkan…"; }
+      const now = Date.now();
+      try {
+        if (!reqHospitalId) {
+          try {
+            const rr = (await db.ref("emergency_requests/" + reqId).once("value")).val();
+            reqHospitalId = (rr && rr.hospitalId) || "";
+          } catch (e) { /* lanjut tanpa id RS */ }
+        }
+        const cancelText = `Dibatalkan oleh pendonor: ${reason}`;
+        await db.ref("donorHistory/" + uid).push({
+          hospitalId: reqHospitalId || "",
+          hospitalName: a.hospitalName || "Rumah Sakit",
+          bloodType: a.bloodType || "-",
+          date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
+          requestId: reqId, status: "DIBATALKAN",
+          rejectionReason: cancelText,
+          cancelReason: reason,
+        });
+        await db.ref("checkins/" + uid).remove();
+        await db.ref("applicants/" + reqId + "/" + uid).remove();
+        // dekremen donorOnWayCount & bebaskan slot pendonor terpilih.
+        const ref = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
+        const cur = (await ref.once("value")).val() || 0;
+        await ref.set(Math.max(0, cur - 1));
+        const selSnap = await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").once("value");
+        if (selSnap.val() === uid) await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").remove();
+        await appendDonorMessage(reqHospitalId, a.hospitalName, uid, App.profile.name, reqId,
+          `❌ ${App.profile.name || "Pendonor"} membatalkan kehadiran. Alasan: ${reason}`).catch(() => {});
+        toast("Kehadiran dibatalkan & dicatat di riwayat. RS telah diberi tahu beserta alasannya.");
+        navigate("#/home");
+      } catch (err) {
+        toast("Gagal membatalkan: " + (err.message || err), "error");
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Kehadiran"; }
+      }
     };
 
     // stage live — dirender ulang tiap snapshot applicants (satu listener saja)
@@ -637,17 +710,58 @@ registerRoute("checkin", (view) => {
         ...donorPostDonationState(now),
       });
 
-      // 2. status applicant & checkin → COMPLETED
+      // 2. status applicant & checkin → COMPLETED. Setiap pendonor = 1 kantong;
+      // siaran tetap aktif sampai targetBags terpenuhi.
       if (myReqId) {
+        const reqNow = ((await db.ref("emergency_requests/" + myReqId).once("value")).val()) || {};
+        const targetBags = broadcastTargetBags(reqNow);
+        const nextCollected = broadcastCollectedBags(reqNow) + 1;
+        const finalBag = nextCollected >= targetBags;
         await db.ref("applicants/" + myReqId + "/" + uid).update({ status: "COMPLETED", completedAt: now });
         const ref = db.ref("emergency_requests/" + myReqId + "/donorOnWayCount");
         const cur = (await ref.once("value")).val() || 0;
-        ref.set(Math.max(0, cur - 1));
-        // bagsNeeded-1; jika 0 → FULFILLED
-        const bagsRef = db.ref("emergency_requests/" + myReqId + "/bagsNeeded");
-        const bags = Math.max(((await bagsRef.once("value")).val() || 1) - 1, 0);
-        await bagsRef.set(bags);
-        if (bags <= 0) await db.ref("emergency_requests/" + myReqId + "/status").set("FULFILLED");
+        await ref.set(Math.max(0, cur - 1));
+        const reqUpdate = {
+          collectedBags: nextCollected,
+          targetBags,
+          selectedDonorUid: null,
+          donorOnWayCount: 0,
+          updatedAt: now,
+        };
+        if (finalBag) {
+          reqUpdate.status = "COMPLETED";
+          reqUpdate.completedAt = now;
+          reqUpdate.closeReason = `Kuota siaran terpenuhi (${nextCollected}/${targetBags} kantong).`;
+        }
+        await db.ref("emergency_requests/" + myReqId).update(reqUpdate);
+
+        if (finalBag) {
+          await db.ref("broadcast_notifications/" + myReqId).remove();
+          const closeReason = `Kuota siaran darurat telah terpenuhi (${nextCollected}/${targetBags} kantong). Pendaftaran Anda ditutup tanpa penalti kelayakan.`;
+          const otherApps = (await db.ref("applicants/" + myReqId).once("value")).val() || {};
+          for (const [otherUid, otherApp] of Object.entries(otherApps)) {
+            if (!otherApp || otherUid === uid) continue;
+            if (!["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(otherApp.status)) continue;
+            try {
+              await db.ref("applicants/" + myReqId + "/" + otherUid).update({
+                status: "CANCELLED", cancelledAt: now, cancellationReason: closeReason, cancelReason: closeReason,
+              });
+              const otherCheckin = (await db.ref("checkins/" + otherUid).once("value")).val();
+              if (otherCheckin && (!otherCheckin.requestId || otherCheckin.requestId === myReqId)) {
+                await db.ref("checkins/" + otherUid).remove();
+              }
+              await db.ref("donorHistory/" + otherUid).push({
+                hospitalId: hospitalUid, hospitalName: hospital.name || "Rumah Sakit",
+                bloodType: otherApp.bloodType || bloodType,
+                date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
+                requestId: myReqId, status: "DIBATALKAN", rejectionReason: closeReason,
+              });
+              await appendHospitalMessage(hospitalUid, hospital.name || "Rumah Sakit", otherUid,
+                otherApp.donorName || "Pendonor", myReqId,
+                `🙏 Siaran darurat telah terpenuhi (${nextCollected}/${targetBags} kantong). Pendaftaran Anda ditutup. Terima kasih atas kesediaan Anda.`).catch(() => {});
+            } catch (e) { /* jangan gagalkan penyelesaian donor utama */ }
+          }
+        }
       }
       await db.ref("checkins/" + uid).update({ status: "COMPLETED", completedAt: now });
 
@@ -824,7 +938,7 @@ registerRoute("profile", (view) => {
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/map">🗺️ Peta &amp; Pemindaian</a>` : ""}
         ${role !== "ADMIN" ? `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>` : ""}
         ${role === "HOSPITAL" ? `<a class="btn btn-outline" id="pf-hosp-history" href="#/hospital/history">📜 Riwayat Donasi Masuk</a>` : ""}
-        <button class="btn btn-danger" id="pf-logout">Keluar</button>
+        <button class="btn btn-danger" id="pf-logout">${App.isGuest ? "Keluar / Daftar Akun" : "Keluar"}</button>
       </div>
     </div></div>
     <div id="pf-edit-area"></div>`;
@@ -838,6 +952,12 @@ registerRoute("profile", (view) => {
   };
 
   page.querySelector("#pf-logout").onclick = async () => {
+    if (App.isGuest) {
+      if (!await confirmDialog("Keluar dari Mode Tamu?", "Sesi simulasi akan dihapus dan Anda kembali ke halaman login untuk masuk atau mendaftar akun.", "Ya, Keluar")) return;
+      GuestMode.stop();
+      toast("Sesi tamu berakhir. Silakan masuk atau daftar akun.", "success");
+      return;
+    }
     if (!await confirmDialog("Keluar dari akun?", "Anda akan diminta login kembali untuk mengakses aplikasi.", "Ya, Keluar")) return;
     if (App.profileRef) App.profileRef.off("value", App.profileListener);
     await auth.signOut(); App.user = null; App.profile = null; navigate("#/login", true);

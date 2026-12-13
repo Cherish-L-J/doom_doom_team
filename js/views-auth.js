@@ -24,9 +24,57 @@ registerRoute("login", (view) => {
           </label>
           <button class="btn btn-primary btn-block" id="btn-login">Masuk</button>
         </form>
+        <div class="auth-divider"><span>atau coba langsung sebagai tamu</span></div>
+        <div class="guest-options">
+          <button type="button" class="guest-opt guest-donor" id="btn-guest-donor">
+            <span class="guest-opt-icon">🩸</span>
+            <span class="guest-opt-text">
+              <strong>Masuk sebagai Tamu — Pendonor</strong>
+              <small>Feed darurat, peta, chat &amp; riwayat donor simulasi</small>
+            </span>
+            <span class="guest-opt-arrow" aria-hidden="true">→</span>
+          </button>
+          <button type="button" class="guest-opt guest-hospital" id="btn-guest-hospital">
+            <span class="guest-opt-icon">🏥</span>
+            <span class="guest-opt-text">
+              <strong>Masuk sebagai Tamu — Rumah Sakit</strong>
+              <small>Dashboard stok, siaran darurat &amp; pelamar simulasi</small>
+            </span>
+            <span class="guest-opt-arrow" aria-hidden="true">→</span>
+          </button>
+          <button type="button" class="guest-opt guest-admin" id="btn-guest-admin">
+            <span class="guest-opt-icon">🛡️</span>
+            <span class="guest-opt-text">
+              <strong>Tamu — Admin</strong>
+              <small>Monitoring KYC, siaran, chat &amp; peta dari sisi admin</small>
+            </span>
+            <span class="guest-opt-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
+        <p class="guest-note">🧪 Mode tamu memakai data simulasi lokal. Tidak ada data pengguna nyata yang diubah.</p>
         <p class="auth-alt">Belum punya akun? <a href="#/register">Daftar sekarang</a></p>
       </div>
     </div>`;
+
+  let guestStarting = false;
+  const startGuest = async (role, btn) => {
+    if (guestStarting) return;
+    guestStarting = true;
+    const label = role === "HOSPITAL" ? "Rumah Sakit" : role === "ADMIN" ? "Admin" : "Pendonor";
+    try {
+      btn.disabled = true;
+      await GuestMode.start(role);
+      toast(`Mode Tamu ${label} aktif. Menjelajah dengan data simulasi.`, "success");
+      navigate(defaultRouteForRole(role), true);
+    } catch (err) {
+      guestStarting = false;
+      btn.disabled = false;
+      toast("Gagal memulai Mode Tamu: " + (err.message || err), "error");
+    }
+  };
+  view.querySelector("#btn-guest-donor").onclick = (e) => startGuest("DONOR", e.currentTarget);
+  view.querySelector("#btn-guest-hospital").onclick = (e) => startGuest("HOSPITAL", e.currentTarget);
+  view.querySelector("#btn-guest-admin").onclick = (e) => startGuest("ADMIN", e.currentTarget);
 
   view.querySelector("[data-eye='li-pass']").onclick = (e) => {
     const t = view.querySelector("#li-pass");

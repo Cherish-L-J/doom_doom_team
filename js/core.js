@@ -2,20 +2,34 @@
 
 firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth();
-const db = firebase.database();
+const firebaseDb = firebase.database();
+
+// Facade database: Mode Tamu memakai penyimpanan lokal in-memory (lihat
+// js/guest-mode.js) sehingga tidak ada aksi tulis yang menyentuh Firebase.
+// Saat tidak berada di Mode Tamu, seluruh operasi tetap memakai Firebase asli.
+const db = {
+  ref(path) {
+    if (window.App && window.App.isGuest && window.GuestDB) return window.GuestDB.ref(path);
+    return firebaseDb.ref(path);
+  },
+};
 
 // Pastikan sesi login tersimpan di localStorage (bertahan setelah reload/tutup tab).
 // Ini mencegah Firebase kehilangan sesi saat halaman di-reload.
 auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
 
 const App = {
-  user: null,          // Firebase Auth user
+  user: null,          // Firebase Auth user (atau user simulasi Mode Tamu)
   profile: null,       // /Users/{uid}
   profileRef: null,    // listener aktif profil
   route: null,         // { name, params, query }
   cleanup: [],         // fungsi cleanup listener rute aktif
   qrStop: null,        // fungsi stop scanner QR yang sedang aktif
+  isGuest: false,      // true bila sesi Mode Tamu aktif (tidak menyentuh Firebase)
+  guestRole: null,     // "DONOR" | "HOSPITAL" | "ADMIN" saat tamu
 };
+// Ekspos state inti untuk debugging & integrasi Mode Tamu (bukan data sensitif).
+window.App = App;
 
 function addRouteCleanup(fn) { App.cleanup.push(fn); }
 function onValue(ref, cb, errCb) {
@@ -246,11 +260,13 @@ function renderShell(view, opts) {
   const items = navItems[role] || navItems.DONOR;
   const pageClass = (opts && opts.pageClass) ? ` ${opts.pageClass}` : "";
   view.innerHTML = `
-    <header class="topbar">
+    <header class="topbar${App.isGuest ? " guest-mode" : ""}">
       <div class="topbar-inner">
         <a class="brand" href="${defaultRouteForRole(role)}"><span class="brand-drop">🩸</span> Donor Darah <small>&amp; Obat Langka</small></a>
         <div class="topbar-right">
+          ${App.isGuest ? `<span class="chip chip-warn guest-chip" title="Anda menjelajahi aplikasi dengan data simulasi lokal">🧪 Mode Tamu</span>` : ""}
           <span class="chip">${roleLabel(role)}</span>
+          ${App.isGuest ? `<button type="button" class="btn btn-sm btn-outline guest-exit" id="guest-exit" title="Keluar dari Mode Tamu">Keluar / Daftar</button>` : ""}
           <a href="#/profile" class="avatar" title="${esc(name)}">${esc(initials(name))}</a>
         </div>
       </div>
@@ -264,6 +280,21 @@ function renderShell(view, opts) {
       }).join("")}
     </nav>
   `;
+  if (App.isGuest) {
+    const exitBtn = view.querySelector("#guest-exit");
+    if (exitBtn) {
+      exitBtn.onclick = async () => {
+        const ok = await confirmDialog(
+          "Keluar dari Mode Tamu?",
+          "Sesi simulasi akan dihapus dan Anda kembali ke halaman login untuk masuk atau mendaftar akun.",
+          "Ya, Keluar"
+        );
+        if (!ok) return;
+        GuestMode.stop();
+        toast("Sesi tamu berakhir. Silakan masuk atau daftar akun.", "success");
+      };
+    }
+  }
   return view.querySelector("#page");
 }
 
@@ -390,6 +421,93 @@ function confirmDialog(title, message, okLabel = "Ya, Lanjutkan") {
     title,
     body: `<p class="muted" style="white-space:pre-line">${esc(message)}</p>`,
     actions: [{ label: "Batal", value: false }, { label: okLabel, primary: true, danger: true, value: true }]
+  });
+}
+
+// Dialog alasan wajib (pembatalan pendonor / penutupan dini oleh RS).
+// Mengembalikan string alasan minimal `minLen` karakter, atau null bila batal.
+function reasonDialog({
+  title,
+  message = "",
+  options = [],
+  placeholder = "Tulis alasan…",
+  okLabel = "Konfirmasi",
+  danger = true,
+  minLen = 5,
+}) {
+  return new Promise(resolve => {
+    const overlay = document.createElement("div");
+    overlay.className = "overlay";
+    const opts = options.map((o, i) => `
+      <label class="reason-option">
+        <input type="radio" name="rd-reason" value="${esc(o)}" id="rd-opt-${i}">
+        <span>${esc(o)}</span>
+      </label>`).join("");
+    const btnClass = danger ? "btn-danger" : "btn-primary";
+    overlay.innerHTML = `
+      <div class="modal modal-wide">
+        <div class="modal-head"><h3>${esc(title)}</h3><button type="button" class="modal-x">×</button></div>
+        <div class="modal-body">
+          ${message ? `<p class="muted" style="white-space:pre-line">${esc(message)}</p>` : ""}
+          ${options.length ? `<div class="reason-options">${opts}</div>` : ""}
+          <label class="field"><span>${options.length ? "Atau tulis alasan manual" : "Alasan"}</span>
+            <textarea class="input" id="rd-reason-text" rows="3" maxlength="300" placeholder="${esc(placeholder)}"></textarea>
+          </label>
+          <p class="reason-hint muted small" id="rd-reason-hint">Alasan wajib diisi minimal ${minLen} karakter.</p>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" id="rd-reason-cancel">Batal</button>
+          <button type="button" class="btn ${btnClass}" id="rd-reason-ok" disabled>${esc(okLabel)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    const textEl = overlay.querySelector("#rd-reason-text");
+    const hint = overlay.querySelector("#rd-reason-hint");
+    const okBtn = overlay.querySelector("#rd-reason-ok");
+    let closed = false;
+
+    const readReason = () => {
+      const manual = textEl.value.trim();
+      const picked = overlay.querySelector('input[name="rd-reason"]:checked');
+      return manual.length >= minLen ? manual : (picked ? picked.value : "");
+    };
+    const refresh = () => {
+      const reason = readReason();
+      const ready = reason.length >= minLen;
+      okBtn.disabled = !ready;
+      hint.textContent = ready ? "Alasan siap disimpan." : `Alasan wajib diisi minimal ${minLen} karakter.`;
+      hint.classList.toggle("ok", ready);
+    };
+    const finish = (val) => {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+      resolve(val);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      if (!overlay.isConnected) { document.removeEventListener("keydown", onKey); return; }
+      finish(null);
+    };
+    document.addEventListener("keydown", onKey);
+    overlay.querySelector(".modal-x").onclick = () => finish(null);
+    overlay.querySelector("#rd-reason-cancel").onclick = () => finish(null);
+    overlay.addEventListener("click", e => { if (e.target === overlay) finish(null); });
+    textEl.addEventListener("input", refresh);
+    overlay.querySelectorAll('input[name="rd-reason"]').forEach(r => r.addEventListener("change", () => {
+      // Pilihan cepat menimpa teks manual agar alasan yang disimpan jelas.
+      if (r.checked) textEl.value = "";
+      refresh();
+    }));
+    okBtn.onclick = () => {
+      const reason = readReason();
+      if (reason.length < minLen) return;
+      finish(reason);
+    };
+    refresh();
+    setTimeout(() => { try { textEl.focus(); } catch (e) {} }, 30);
   });
 }
 

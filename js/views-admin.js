@@ -492,7 +492,7 @@ registerRoute("admin", (view) => {
       const ts = r.timestamp || Date.now();
       const urgText = r.urgency === "HIGH" ? "SANGAT URGENT" : r.urgency === "MID" ? "URGENT BIASA" : "KEBUTUHAN BIASA";
       const broadcastUrl = broadcastLinkFor("emergency", id);
-      const shareText = `🚨 [${urgText}] DIBUTUHKAN DONOR DARAH ${r.bloodType} (${r.bagsNeeded || 1} kantong)\n🏥 ${r.hospitalName || "Rumah Sakit"}${r.locationLabel ? " — " + r.locationLabel : ""}${r.message ? "\n📝 " + r.message : ""}\n\nLihat siaran lengkap: ${broadcastUrl}`;
+      const shareText = `🚨 [${urgText}] DIBUTUHKAN DONOR DARAH ${r.bloodType} (${broadcastTargetBags(r)} kantong)\n🏥 ${r.hospitalName || "Rumah Sakit"}${r.locationLabel ? " — " + r.locationLabel : ""}${r.message ? "\n📝 " + r.message : ""}\n\nLihat siaran lengkap: ${broadcastUrl}`;
       return `
       <div class="req-card ${r.urgency || "LOW"} admin-req-card">
         <div class="req-top">
@@ -505,7 +505,7 @@ registerRoute("admin", (view) => {
         <div class="req-main">
           <div class="admin-req-title-row">
             <strong>🏥 ${esc(r.hospitalName || "Rumah Sakit")}</strong>
-            <span class="bags">${r.bagsNeeded || 1} kantong</span>
+            <span class="bags">${esc(broadcastProgressLabel(r))}</span>
           </div>
           <small class="muted">📍 ${esc(r.locationLabel || "Lokasi RS")} · ${fmtAgo(ts)}</small>
           ${r.message ? `<p class="req-msg">${esc(r.message)}</p>` : ""}

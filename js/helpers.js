@@ -76,30 +76,38 @@ const DonorEligibility = (() => {
     const user = (users || {})[uid] || {};
     const now = new Date();
 
-    // 0. Status kelayakan eksplisit (penangguhan 24 jam pasca-checkup atau
-    // masa pemulihan 2 bulan pasca-donor). Disimpan sebagai timestamp agar
+    // 0. Status kelayakan eksplisit (penangguhan pasca-checkup atau masa
+    // pemulihan 2 bulan pasca-donor). Disimpan sebagai timestamp agar
     // pembatasan tetap berlaku walau halaman dimuat ulang / ganti perangkat.
-    const explicitUntil = Number(user.eligibilityUntil || 0);
+    const explicitUntil = Number(user.eligibilityUntil || user.ineligibleUntil || 0);
     if (explicitUntil > Date.now()) {
       const until = fmtDateTime(explicitUntil);
-      const base = user.eligibilityReason
+      const remaining = fmtRemainingDuration(explicitUntil - Date.now());
+      const base = user.eligibilityReason || user.ineligibleReason
         || (user.eligibilityStatus === "NOT_ELIGIBLE"
           ? "Anda sedang dalam masa penangguhan donor."
           : "Anda belum memenuhi syarat donor saat ini.");
       const reason = /dapat mencoba kembali/i.test(base)
-        ? base
-        : `${base} Dapat mencoba kembali setelah ${until}.`;
-      return { eligible: false, badge: "Tidak Layak", reason };
+        ? `${base} Sisa penangguhan: ${remaining}.`
+        : `${base} Sisa penangguhan: ${remaining} (dapat mencoba kembali setelah ${until}).`;
+      return {
+        eligible: false, badge: "Tidak Layak Donor", reason,
+        until: explicitUntil, durationText: user.ineligibleDurationText || "",
+      };
     }
 
-    // 1. Penangguhan pasca gagal checkup RS (24 jam) — kompatibilitas data lama.
+    // 1. Penangguhan pasca gagal checkup RS — kompatibilitas data lama.
     const deferralUntil = user.offlineDeferralUntil;
     if (deferralUntil && deferralUntil > Date.now()) {
       const until = fmtDateTime(deferralUntil);
+      const remaining = fmtRemainingDuration(deferralUntil - Date.now());
       const reason = user.offlineDeferralReason
-        ? `${user.offlineDeferralReason}. Dapat mencoba kembali setelah ${until}.`
-        : `Belum lolos pemeriksaan fisik RS. Dapat mencoba kembali setelah ${until}.`;
-      return { eligible: false, badge: "Tidak Layak", reason };
+        ? `${user.offlineDeferralReason} Sisa penangguhan: ${remaining} (dapat mencoba kembali setelah ${until}).`
+        : `Belum lolos pemeriksaan fisik RS. Sisa penangguhan: ${remaining} (dapat mencoba kembali setelah ${until}).`;
+      return {
+        eligible: false, badge: "Tidak Layak Donor", reason,
+        until: deferralUntil, durationText: user.ineligibleDurationText || "",
+      };
     }
 
     // 2. Jeda minimal 2 bulan + 1 hari sejak donor terakhir
@@ -188,14 +196,20 @@ function donorPostDonationState(nowMs = Date.now()) {
     eligibilityUpdatedAt: nowMs,
     offlineDeferralUntil: null,
     offlineDeferralReason: null,
+    ineligibleUntil: null,
+    ineligibleReason: null,
+    ineligibleDurationText: null,
   };
 }
 
-// Patch status kelayakan setelah checkup RS menyatakan pendonor tidak layak
-// (penangguhan 24 jam). Timestamp ini yang dibaca DonorEligibility.evaluate.
-function donorDeferralState(reason, nowMs = Date.now()) {
-  const until = nowMs + 24 * 3600 * 1000;
+// Patch status kelayakan setelah checkup RS menyatakan pendonor tidak layak.
+// Durasi penangguhan bersifat dinamis (mengikuti parameter medis yang gagal,
+// diambil yang paling lama). Timestamp ini yang dibaca DonorEligibility.evaluate.
+function donorDeferralState(reason, nowMs = Date.now(), opts = {}) {
+  const hours = Number(opts.hours) > 0 ? Number(opts.hours) : 24;
+  const until = nowMs + hours * 3600 * 1000;
   const cleanReason = String(reason || "Belum lolos pemeriksaan kesehatan pra-donor.").trim();
+  const durationText = String(opts.durationText || "");
   return {
     eligibilityStatus: "NOT_ELIGIBLE",
     eligibilityReason: cleanReason,
@@ -203,7 +217,94 @@ function donorDeferralState(reason, nowMs = Date.now()) {
     eligibilityUpdatedAt: nowMs,
     offlineDeferralUntil: until,
     offlineDeferralReason: cleanReason,
+    // Field eksplisit agar Beranda Pendonor dapat menampilkan status, alasan,
+    // dan sisa durasi penangguhan tanpa menebak dari field lama.
+    ineligibleUntil: until,
+    ineligibleReason: cleanReason,
+    ineligibleDurationText: durationText || fmtDeferralDurationText(hours),
+    ineligibleSince: nowMs,
   };
+}
+
+// Durasi penangguhan dinamis berdasarkan hasil checkup RS. Aturan:
+//   24 jam  : tekanan darah / nadi di luar normal, atau fisik kurang fit/tidur
+//   72 jam  : sedang mengonsumsi obat-obatan / antibiotik
+//   7 hari  : suhu tubuh tinggi / demam (> 37.5 °C)
+//   14 hari : Hb rendah (< 12.5 g/dL) atau berat badan < 45 kg
+// Jika lebih dari satu parameter gagal, dipakai durasi paling lama.
+function donorCheckupDeferral(input, nowMs = Date.now()) {
+  const src = input || {};
+  const sys = Number(src.systolic), dia = Number(src.diastolic);
+  const hb = Number(src.hemoglobin), pulse = Number(src.pulse);
+  const temp = Number(src.temperature), wt = Number(src.weight);
+  const fit = src.fit !== false;
+  const medication = !!src.medication;
+  const reasons = [];
+  let hours = 0;
+  const raise = (h) => { if (h > hours) hours = h; };
+
+  if (sys < 90 || sys > 140 || dia < 60 || dia > 90) {
+    reasons.push(`Tekanan darah ${sys}/${dia} mmHg di luar batas normal (90–140 / 60–90 mmHg).`);
+    raise(24);
+  }
+  if (pulse < 60 || pulse > 100) {
+    reasons.push(`Denyut nadi ${pulse} bpm di luar rentang normal (60–100 bpm).`);
+    raise(24);
+  }
+  if (!fit) {
+    reasons.push("Kondisi fisik pendonor kurang fit / kurang tidur.");
+    raise(24);
+  }
+  if (medication) {
+    reasons.push("Pendonor sedang mengonsumsi obat-obatan / antibiotik.");
+    raise(72);
+  }
+  if (temp > 37.5) {
+    reasons.push(`Suhu tubuh ${temp} °C menunjukkan demam (di atas 37.5 °C).`);
+    raise(24 * 7);
+  } else if (temp < 36.0) {
+    reasons.push(`Suhu tubuh ${temp} °C di bawah batas aman (36.0 °C).`);
+    raise(24);
+  }
+  if (hb < 12.5) {
+    reasons.push(`Kadar Hemoglobin ${hb} g/dL di bawah syarat donor (min. 12.5 g/dL).`);
+    raise(24 * 14);
+  }
+  if (wt < 45) {
+    reasons.push(`Berat badan ${wt} kg kurang dari batas minimal 45 kg.`);
+    raise(24 * 14);
+  }
+
+  const durationText = hours ? fmtDeferralDurationText(hours) : "";
+  return {
+    eligible: reasons.length === 0,
+    hours,
+    until: hours ? nowMs + hours * 3600 * 1000 : 0,
+    durationText,
+    reasons,
+    medication,
+  };
+}
+
+function fmtDeferralDurationText(hours) {
+  const h = Number(hours) || 0;
+  if (h <= 24) return "1 hari (24 jam)";
+  if (h <= 72) return "3 hari (72 jam)";
+  if (h <= 24 * 7) return "7 hari";
+  return "14 hari";
+}
+
+// Sisa waktu dalam format ramah, mis. "13 hari 4 jam" atau "23 jam 10 menit".
+function fmtRemainingDuration(ms) {
+  let total = Math.max(0, Math.ceil(Number(ms) / 1000));
+  const d = Math.floor(total / 86400); total -= d * 86400;
+  const h = Math.floor(total / 3600); total -= h * 3600;
+  const m = Math.floor(total / 60);
+  const parts = [];
+  if (d) parts.push(`${d} hari`);
+  if (h) parts.push(`${h} jam`);
+  if (!d && m) parts.push(`${m} menit`);
+  return parts.length ? parts.join(" ") : "kurang dari 1 menit";
 }
 
 // ---------------------------------------------------------------- Util umum
@@ -218,6 +319,26 @@ function fmtTime(ts) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 function fmtDateTime(ts) { return `${fmtDate(ts)}, ${fmtTime(ts)}`; }
+
+// Target & kantong terkumpul untuk siaran darurat. Siaran lama hanya punya
+// bagsNeeded, sehingga target jatuh ke nilai itu dan collected dianggap 0.
+function broadcastTargetBags(r) {
+  const t = Math.floor(Number(r && r.targetBags));
+  if (Number.isFinite(t) && t > 0) return t;
+  const b = Math.floor(Number(r && r.bagsNeeded));
+  return Number.isFinite(b) && b > 0 ? b : 1;
+}
+
+function broadcastCollectedBags(r) {
+  const c = Math.floor(Number(r && r.collectedBags));
+  return Number.isFinite(c) && c > 0 ? c : 0;
+}
+
+function broadcastProgressLabel(r) {
+  const target = broadcastTargetBags(r);
+  const collected = Math.min(broadcastCollectedBags(r), target);
+  return `Terkumpul ${collected} / ${target} Kantong`;
+}
 function fmtAgo(ts) {
   const s = Math.floor((Date.now() - ts) / 1000);
   if (s < 60) return "baru saja";

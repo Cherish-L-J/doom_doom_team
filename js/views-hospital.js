@@ -114,6 +114,46 @@ function clearStockDraft(uid) {
   try { localStorage.removeItem(stockDraftKey(uid)); } catch (e) {}
 }
 
+// Label tombol penutupan siaran RS. Jika sudah ada kantong terkumpul tetapi
+// target belum terpenuhi, aksi menjadi "Tutup Kasus Lebih Awal".
+function hospitalCloseActionLabel(r) {
+  const collected = broadcastCollectedBags(r);
+  const target = broadcastTargetBags(r);
+  return collected > 0 && collected < target
+    ? `Tutup Kasus Lebih Awal (${collected}/${target} Terpenuhi)`
+    : "Batalkan Siaran";
+}
+
+async function promptHospitalCloseReason(r) {
+  const collected = broadcastCollectedBags(r);
+  const target = broadcastTargetBags(r);
+  const early = collected > 0 && collected < target;
+  return reasonDialog({
+    title: early ? "Tutup Kasus Lebih Awal" : "Batalkan Siaran Darurat",
+    message: early
+      ? `Siaran ${r.bloodType || ""} sudah terkumpul ${collected} dari ${target} kantong. Kasus akan ditutup lebih awal dan pelamar aktif diberi tahu beserta alasannya.`
+      : `Siaran ${r.bloodType || ""} (${target} kantong) akan dihentikan. Pelamar aktif diberi status DIBATALKAN dan menerima alasan penutupan.`,
+    options: [
+      "Kondisi pasien sudah membaik / stabil (tidak perlu tambahan darah)",
+      "Kebutuhan darah sudah terpenuhi dari stok internal / donor pengganti",
+      "Pasien dirujuk ke fasilitas kesehatan lain",
+    ],
+    placeholder: "Tulis alasan penutupan kasus…",
+    okLabel: early ? "Ya, Tutup Kasus" : "Ya, Batalkan Siaran",
+    danger: true,
+  });
+}
+
+function hospitalRequestStatusBadge(r) {
+  if (!r) return statusBadge("CANCELLED");
+  const collected = broadcastCollectedBags(r);
+  const target = broadcastTargetBags(r);
+  if (r.status === "CANCELLED" && collected > 0) {
+    return `<span class="badge badge-mid">Terpenuhi Sebagian (${collected}/${target} Kantong)</span>`;
+  }
+  return statusBadge(r.status);
+}
+
 // Siaran stok rutin selalu diturunkan dari stok (stock_status) + golongan yang
 // masih punya siaran darurat aktif, sehingga ketiganya tidak saling bertentangan.
 async function syncHospitalNormalBroadcast(uid, profile, extraBloods = []) {
@@ -158,9 +198,18 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
   }
 
   const now = Date.now();
+  const collected = broadcastCollectedBags(r);
+  const target = broadcastTargetBags(r);
+  const reason = String(opts.reason || "").trim()
+    || (collected > 0
+      ? `Kasus ditutup lebih awal setelah ${collected} dari ${target} kantong terpenuhi.`
+      : `Permintaan darah darurat ini telah dibatalkan oleh pihak ${r.hospitalName || "rumah sakit"}.`);
   await db.ref("emergency_requests/" + reqId).update({
     status: "CANCELLED",
     cancelledAt: now,
+    cancelReason: reason,
+    closeReason: reason,
+    closedEarly: collected > 0 && collected < target,
     donorOnWayCount: 0,
     selectedDonorUid: null,
   });
@@ -171,9 +220,8 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
   for (const dUid in appsAll) {
     const a = appsAll[dUid];
     if (!a || terminal.includes(a.status)) continue;
-    const cancelReason = `Permintaan darah darurat ini telah dibatalkan oleh pihak ${r.hospitalName || "rumah sakit"}.`;
     await db.ref("applicants/" + reqId + "/" + dUid).update({
-      status: "CANCELLED", cancelledAt: now, cancellationReason: cancelReason,
+      status: "CANCELLED", cancelledAt: now, cancellationReason: reason, cancelReason: reason,
     });
     const c = (root.checkins || {})[dUid];
     if (c && (!c.requestId || c.requestId === reqId)) await db.ref("checkins/" + dUid).remove();
@@ -186,8 +234,12 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
       timestamp: now,
       requestId: reqId,
       status: "DIBATALKAN",
-      rejectionReason: cancelReason,
+      rejectionReason: reason,
+      cancelReason: reason,
     });
+    const donorName = a.donorName || "Pendonor";
+    await appendHospitalMessage(r.hospitalId, r.hospitalName || "Rumah Sakit", dUid, donorName, reqId,
+      `ℹ️ Siaran darah ${r.bloodType || ""} di ${r.hospitalName || "rumah sakit"} telah ditutup. Alasan: ${reason} Terima kasih atas kesediaan Anda.`).catch(() => {});
   }
 
   const remainingBloods = Object.entries(root.emergency_requests || {})
@@ -195,7 +247,11 @@ async function cancelHospitalBroadcast(reqId, opts = {}) {
     .map(([, x]) => x.bloodType)
     .filter(Boolean);
   await syncHospitalNormalBroadcast(r.hospitalId, (root.Users || {})[r.hospitalId] || App.profile, remainingBloods);
-  if (!opts.silent) toast("Emergency broadcast telah dibatalkan dan pendonor aktif diberi tahu.");
+  if (!opts.silent) {
+    toast(collected > 0 && collected < target
+      ? "Kasus ditutup lebih awal dan alasan telah dikirim ke pendonor."
+      : "Emergency broadcast telah dibatalkan dan pendonor aktif diberi tahu.");
+  }
   return true;
 }
 
@@ -535,12 +591,13 @@ registerRoute("hospital", (view) => {
         <div class="req-main">
           <strong>${esc(r.message || "Permintaan darurat")}</strong>
           <small class="muted">${fmtDate(r.timestamp || Date.now())} · ${fmtTime(r.timestamp || Date.now())} · pendonor berjalan: ${r.donorOnWayCount || 0}</small>
-          ${urgencyBadge(r.urgency)} ${statusBadge(r.status)}
+          <small class="muted bags-progress">🩸 ${esc(broadcastProgressLabel(r))}</small>
+          ${urgencyBadge(r.urgency)} ${hospitalRequestStatusBadge(r)}
         </div>
         <div class="action-row wrap">
           ${r.status === "ACTIVE"
             ? `<a class="btn btn-sm btn-primary" href="#/hospital/applicants/${id}">Lihat Detail Broadcast</a>
-               <button type="button" class="btn btn-sm btn-danger" data-cancel-req="${id}">Batalkan Siaran</button>`
+               <button type="button" class="btn btn-sm btn-danger" data-cancel-req="${id}">${esc(hospitalCloseActionLabel(r))}</button>`
             : `<a class="btn btn-sm btn-outline" href="#/hospital/history/${id}">Lihat Detail</a>`}
         </div>
       </div>`).join("")
@@ -550,17 +607,15 @@ registerRoute("hospital", (view) => {
       btn.onclick = async () => {
         const reqId = btn.dataset.cancelReq;
         const r = reqs[reqId] || {};
-        if (!await confirmDialog(
-          "Batalkan siaran darurat?",
-          `Siaran ${r.bloodType || ""} (${r.bagsNeeded || 0} kantong) akan dihentikan. Pelamar aktif diberi status DIBATALKAN.`,
-          "Ya, Batalkan Siaran"
-        )) return;
+        const originalLabel = btn.textContent;
+        const reason = await promptHospitalCloseReason(r);
+        if (!reason) return;
         btn.disabled = true;
-        btn.textContent = "Membatalkan…";
-        const ok = await cancelHospitalBroadcast(reqId);
+        btn.textContent = "Memproses…";
+        const ok = await cancelHospitalBroadcast(reqId, { reason });
         // Listener emergency_requests di atas sudah memperbarui kartu secara
         // real-time. Jangan memaksa pindah rute bila tetap di Beranda RS.
-        if (!ok && btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Siaran"; }
+        if (!ok && btn.isConnected) { btn.disabled = false; btn.textContent = originalLabel; }
       };
     });
   });
@@ -612,19 +667,20 @@ registerRoute("hospital/history", (view, params) => {
     body.innerHTML = `
       <div class="detail-head">
         <div>
-          <div class="chip-row">${urgencyBadge(r.urgency)} ${statusBadge(r.status)}</div>
+          <div class="chip-row">${urgencyBadge(r.urgency)} ${hospitalRequestStatusBadge(r)}</div>
           <h4>🏥 RS Pengirim: ${esc(r.hospitalName || "Rumah Sakit")}</h4>
           <small class="muted">📍 ${esc(r.locationLabel || "-")}</small>
         </div>
         <span class="blood-pill big ${String(r.bloodType || "").replace("+", "pos").replace("-", "neg")}">${esc(r.bloodType || "-")}</span>
       </div>
       <div class="stat-row">
-        <div class="stat"><small>Kebutuhan</small><strong>${esc(r.bagsNeeded || 0)} kantong</strong></div>
+        <div class="stat"><small>Kebutuhan</small><strong>${esc(broadcastTargetBags(r))} kantong</strong></div>
+        <div class="stat"><small>Terkumpul</small><strong>${esc(String(Math.min(broadcastCollectedBags(r), broadcastTargetBags(r))))} / ${esc(broadcastTargetBags(r))}</strong></div>
         <div class="stat"><small>Dibuat</small><strong>${r.timestamp ? fmtDateTime(r.timestamp) : "-"}</strong></div>
-        <div class="stat"><small>Status</small><strong>${esc(statusLabel(r.status))}</strong></div>
       </div>
       ${r.message ? `<blockquote class="note">${esc(r.message)}</blockquote>` : ""}
-      ${r.cancelledAt ? `<p class="muted small">Dibatalkan: ${fmtDateTime(r.cancelledAt)}</p>` : ""}
+      ${r.cancelledAt ? `<p class="muted small">Ditutup: ${fmtDateTime(r.cancelledAt)}</p>` : ""}
+      ${(r.closeReason || r.cancelReason) ? `<div class="banner warn small">📝 Alasan penutupan: ${esc(r.closeReason || r.cancelReason)}</div>` : ""}
       <h4 class="form-sub">Pendonor yang Mendaftar (${rows.length})</h4>
       ${rows.length ? `<div class="feed">${rows.map(([uid, a]) => {
         const d = donors[uid] || {};
@@ -646,10 +702,11 @@ registerRoute("hospital/history", (view, params) => {
     if (r.status === "ACTIVE") {
       actions.push({ label: "Lihat Detail Broadcast", primary: true, onClick: (close) => { close(); navigate("#/hospital/applicants/" + reqId); } });
       actions.push({
-        label: "Batalkan Siaran", danger: true, onClick: async (close) => {
-          if (!await confirmDialog("Batalkan siaran darurat?", "Pelamar aktif akan diberi status DIBATALKAN.", "Ya, Batalkan Siaran")) return false;
+        label: hospitalCloseActionLabel(r), danger: true, onClick: async (close) => {
+          const reason = await promptHospitalCloseReason(r);
+          if (!reason) return false;
           close();
-          const ok = await cancelHospitalBroadcast(reqId);
+          const ok = await cancelHospitalBroadcast(reqId, { reason });
           if (ok) navigate("#/hospital");
         }
       });
@@ -674,15 +731,16 @@ registerRoute("hospital/history", (view, params) => {
           <div class="req-top">
             <div class="chip-row">
               <span class="blood-pill ${String(r.bloodType || "").replace("+", "pos").replace("-", "neg")}">${esc(r.bloodType || "-")}</span>
-              ${statusBadge(r.status)}
+              ${hospitalRequestStatusBadge(r)}
             </div>
-            <span class="bags">${esc(r.bagsNeeded || 0)} kantong</span>
+            <span class="bags">${esc(broadcastProgressLabel(r))}</span>
           </div>
           <div class="req-main">
             <strong>${esc(r.message || "Permintaan darurat")}</strong>
             <small class="muted">${r.timestamp ? `${fmtDate(r.timestamp)} · ${fmtTime(r.timestamp)}` : "-"} ·
-              ${Object.keys(apps).length} pengajuan</small>
+              ${Object.keys(apps).length} pengajuan · target ${esc(broadcastTargetBags(r))} kantong</small>
             <div class="chip-row">${applicantSummary(apps) || '<span class="muted small">Belum ada pengajuan</span>'}</div>
+            ${(r.closeReason || r.cancelReason) ? `<p class="req-msg danger">📝 ${esc(r.closeReason || r.cancelReason)}</p>` : ""}
           </div>
           <div class="action-row wrap">
             <button type="button" class="btn btn-sm btn-outline" data-detail-req="${id}">Lihat Detail</button>
@@ -771,10 +829,15 @@ registerRoute("hospital/create", (view) => {
   function stockBase(b) {
     const p = App.profile || {};
     const raw = (p.stock || {})[b];
-    const val = (raw != null && raw !== "") ? Number(raw) : null;
+    const num = Number(raw);
+    const val = (raw != null && raw !== "" && Number.isFinite(num)) ? num : null;
     const limits = stockLimitsFor(p, b, p.stock_min && p.stock_min[b], p.stock_max && p.stock_max[b]);
-    const sufficient = val != null && val >= limits.max;
-    return { val, min: limits.min, max: limits.max, sufficient };
+    // Zona stok tetap sesuai aturan operasional:
+    //   >= 15 kantong  → penuh (siaran darurat tidak diperlukan)
+    //   6–14 kantong   → peringatan (boleh siaran, tampilkan banner kuning)
+    //   0–5 kantong    → kritis (siaran darurat relevan)
+    const zone = val == null ? "unknown" : val >= 15 ? "full" : val >= 6 ? "warn" : "critical";
+    return { val, min: limits.min, max: limits.max, zone, sufficient: zone === "full" };
   }
 
   // Pilih golongan pertama yang stoknya belum mencukupi agar pilihan awal valid.
@@ -785,15 +848,15 @@ registerRoute("hospital/create", (view) => {
     <div class="card"><div class="card-inner">
       <h3>🚨 Siarkan Permintaan Darah</h3>
       <p class="muted small">Siaran darurat akan tampil di feed pendonor dengan golongan darah yang kompatibel.</p>
-      <form id="cr" class="form">
+      <form id="cr" class="form" novalidate>
         <h4 class="form-sub">Golongan darah yang dibutuhkan</h4>
         <div class="blood-select" id="blood-select">
           ${BLOOD_TYPES.map(b => {
             const c = stockBase(b);
             const blocked = c.sufficient;
             return `<button type="button" class="blood-pill big ${b.replace("+","pos").replace("-","neg")} ${blocked ? "disabled" : ""}"
-              data-b="${b}" aria-pressed="false" ${blocked ? "disabled aria-disabled=\"true\"" : ""}
-              title="${blocked ? `Stok ${b} sudah mencukupi (${c.val} dari maks ${c.max})` : `Siarkan kebutuhan ${b}`}">${b}</button>`;
+              data-b="${b}" aria-pressed="false" ${blocked ? `disabled aria-disabled="true" aria-label="Stok Penuh (${c.val}) — ${b}"` : ""}
+              title="${blocked ? `Stok Penuh (${c.val}) — stok ${b} sudah mencukupi` : c.zone === "warn" ? `Stok ${b} masih ${c.val} kantong — siaran darurat tetap dapat dibuat` : `Siarkan kebutuhan ${b}`}"><span class="bp-code">${b}</span>${blocked ? `<span class="bp-note">Stok Penuh (${c.val})</span>` : ""}</button>`;
           }).join("")}
         </div>
         <p class="muted small" id="blood-block-note"></p>
@@ -801,9 +864,11 @@ registerRoute("hospital/create", (view) => {
         <h4 class="form-sub">Jumlah kantong</h4>
         <div class="stepper-input">
           <button type="button" id="bags-minus">−</button>
-          <input class="input center" id="bags" value="2" readonly>
+          <input class="input center" id="bags" type="number" min="1" max="10" step="1" value="2" inputmode="numeric" aria-describedby="bags-error">
           <button type="button" id="bags-plus">+</button>
         </div>
+        <p class="field-error" id="bags-error" role="alert" hidden>Jumlah kebutuhan darah darurat minimal 1 dan maksimal 10 kantong.</p>
+        <p class="muted small">Jumlah kantong yang dibutuhkan: 1–10 kantong (bilangan bulat).</p>
         <h4 class="form-sub">Tingkat urgensi</h4>
         <div class="urgency-select" id="urgency-select">
           ${Object.entries(URGENCY).map(([k, v]) => `
@@ -846,17 +911,12 @@ registerRoute("hospital/create", (view) => {
     }
     if (!c.hasStock) {
       parts.push(`<div class="advisory-line info">ℹ️ Belum ada data stok <b>${esc(selectedBlood)}</b>. Perbarui stok di Beranda agar siaran darurat dan siaran stok rutin konsisten.</div>`);
+    } else if (c.stockVal >= 15) {
+      parts.push(`<div class="advisory-line ok">✅ Stok <b>${esc(selectedBlood)}</b> saat ini <b>${c.stockVal} kantong</b> (≥ 15 kantong). Stok dianggap mencukupi sehingga siaran darurat tidak diperlukan.</div>`);
+    } else if (c.stockVal >= 6) {
+      parts.push(`<div class="advisory-line warn">Perhatian: Stok darah <b>${esc(selectedBlood)}</b> saat ini masih tersedia <b>${c.stockVal} kantong</b>. Pastikan pembuatan siaran darurat memang diperlukan.</div>`);
     } else {
-      const stockText = `${c.stockVal} kantong${c.min != null ? ` (min ${c.min})` : ""}${c.max != null ? ` · maks ${c.max}` : ""}`;
-      if (c.max != null && c.stockVal >= c.max) {
-        parts.push(`<div class="advisory-line danger">⛔ Stok <b>${esc(selectedBlood)}</b> tercatat <b>${esc(stockText)}</b> — sudah penuh/melimpah. Pastikan permintaan darurat ini benar-benar dibutuhkan sebelum disiarkan.</div>`);
-      } else if (c.min != null && c.stockVal < c.min) {
-        parts.push(`<div class="advisory-line warn">🩸 Stok <b>${esc(selectedBlood)}</b> tercatat <b>${esc(stockText)}</b> — di bawah batas minimal. Siaran darurat relevan.</div>`);
-      } else if (c.need) {
-        parts.push(`<div class="advisory-line ok">✓ Golongan <b>${esc(selectedBlood)}</b> ditandai <b>butuh donor</b>. Stok saat ini ${esc(stockText)}.</div>`);
-      } else {
-        parts.push(`<div class="advisory-line warn">⚠️ Stok <b>${esc(selectedBlood)}</b> masih <b>${esc(stockText)}</b> dan belum ditandai butuh donor. Siaran tetap bisa dibuat, tetapi akan diminta konfirmasi.</div>`);
-      }
+      parts.push(`<div class="advisory-line info">🩸 Stok <b>${esc(selectedBlood)}</b> saat ini <b>${c.stockVal} kantong</b> (0–5 kantong) — zona kritis, siaran darurat relevan.</div>`);
     }
     advisoryEl.innerHTML = parts.join("");
   }
@@ -866,7 +926,7 @@ registerRoute("hospital/create", (view) => {
     const el = pills.find(x => x.dataset.b === b);
     if (!el || el.disabled) {
       const c = stockBase(b);
-      if (c.sufficient && !silent) toast(`Stok ${b} sudah mencukupi (${c.val} dari maks ${c.max}). Golongan ini tidak dapat disiarkan.`, "info");
+      if (c.sufficient && !silent) toast(`Stok ${b} sudah mencukupi (${c.val} kantong, ambang 15). Golongan ini tidak dapat disiarkan.`, "info");
       return;
     }
     selectedBlood = b;
@@ -882,7 +942,7 @@ registerRoute("hospital/create", (view) => {
   const blockedList = BLOOD_TYPES.filter(b => stockBase(b).sufficient);
   if (blockNote) {
     blockNote.innerHTML = blockedList.length
-      ? `Golongan dengan stok sudah mencukupi/maksimal dinonaktifkan: ${blockedList.map(b => `<b>${b}</b>`).join(", ")}.`
+      ? `Golongan dengan stok sudah mencukupi (≥ 15 kantong) dinonaktifkan: ${blockedList.map(b => `<b>${b}</b>`).join(", ")}. Stok 6–14 kantong tetap dapat disiarkan dengan peringatan.`
       : "";
   }
   const sendBtn = page.querySelector("#cr-send");
@@ -893,8 +953,33 @@ registerRoute("hospital/create", (view) => {
   page.querySelectorAll("#blood-select .blood-pill").forEach(el => el.onclick = () => selBlood(el.dataset.b));
   selBlood(selectedBlood, true);
 
-  page.querySelector("#bags-minus").onclick = () => { const i = page.querySelector("#bags"); i.value = Math.max(1, +i.value - 1); };
-  page.querySelector("#bags-plus").onclick = () => { const i = page.querySelector("#bags"); i.value = Math.min(99, +i.value + 1); };
+  const bagsInput = page.querySelector("#bags");
+  const bagsError = page.querySelector("#bags-error");
+  const BAGS_MSG = "Jumlah kebutuhan darah darurat minimal 1 dan maksimal 10 kantong.";
+  const readBags = () => {
+    const raw = String(bagsInput.value).trim();
+    if (raw === "") return { ok: false, value: NaN };
+    const n = Number(raw);
+    const ok = Number.isFinite(n) && Number.isInteger(n) && n >= 1 && n <= 10;
+    return { ok, value: n };
+  };
+  const showBagsError = (show) => {
+    if (bagsError) bagsError.hidden = !show;
+    bagsInput.classList.toggle("invalid", show);
+    bagsInput.setAttribute("aria-invalid", show ? "true" : "false");
+  };
+  const validateBags = () => {
+    const r = readBags();
+    showBagsError(!r.ok);
+    return r;
+  };
+  bagsInput.addEventListener("input", () => {
+    if (String(bagsInput.value).trim() === "") { showBagsError(false); return; }
+    showBagsError(!readBags().ok);
+  });
+  bagsInput.addEventListener("change", () => { validateBags(); });
+  page.querySelector("#bags-minus").onclick = () => { bagsInput.value = Math.max(1, (Math.round(Number(bagsInput.value)) || 1) - 1); validateBags(); };
+  page.querySelector("#bags-plus").onclick = () => { bagsInput.value = Math.min(10, (Math.round(Number(bagsInput.value)) || 1) + 1); validateBags(); };
 
   const selUrg = (u) => {
     selectedUrgency = u;
@@ -929,31 +1014,21 @@ registerRoute("hospital/create", (view) => {
       return toast("Semua golongan darah sudah mencukupi stok. Siaran darurat tidak diperlukan.", "error");
     }
     if (c.sufficient) {
-      return toast(`Stok ${selectedBlood} sudah mencukupi (${c.stockVal} dari maks ${c.max}). Siaran darurat untuk golongan ini tidak diperlukan.`, "error");
+      return toast(`Stok ${selectedBlood} sudah mencukupi (${c.stockVal} kantong, ambang 15). Siaran darurat untuk golongan ini tidak diperlukan.`, "error");
     }
     if (c.activeSameBlood.length) {
       return toast(`Masih ada siaran aktif untuk golongan ${selectedBlood}. Batalkan siaran lama terlebih dahulu.`, "error");
     }
 
-    const bagsNeeded = +page.querySelector("#bags").value || 1;
+    const bagsCheck = validateBags();
+    if (!bagsCheck.ok) {
+      bagsInput.focus();
+      return toast(BAGS_MSG, "error");
+    }
+    const bagsNeeded = bagsCheck.value;
+    page.querySelector("#bags").value = bagsNeeded;
     const u = URGENCY[selectedUrgency];
     const message = page.querySelector("#cr-msg").value.trim();
-
-    if (c.hasStock && c.max != null && c.stockVal >= c.max) {
-      const ok = await confirmDialog(
-        `Stok ${selectedBlood} masih melimpah`,
-        `Stok ${selectedBlood} tercatat ${c.stockVal} kantong (maks ${c.max}). Siaran darurat untuk golongan ini mungkin tidak diperlukan.\n\nTetap siarkan permintaan darurat?`,
-        "Tetap Siarkan"
-      );
-      if (!ok) return;
-    } else if (c.hasStock && c.min != null && c.stockVal >= c.min && !c.need) {
-      const ok = await confirmDialog(
-        `Stok ${selectedBlood} masih aman`,
-        `Stok ${selectedBlood} tercatat ${c.stockVal} kantong (min ${c.min}) dan belum ditandai butuh donor.\n\nPastikan permintaan darurat ini benar-benar dibutuhkan.`,
-        "Ya, Tetap Siarkan"
-      );
-      if (!ok) return;
-    }
 
     btn.disabled = true; btn.textContent = "Menyiarkan...";
     try {
@@ -964,17 +1039,18 @@ registerRoute("hospital/create", (view) => {
       await reqRef.set({
         requestId: reqId, hospitalId: uid, hospitalName: App.profile.name || "Rumah Sakit",
         locationLabel: loc, bloodType: selectedBlood, bagsNeeded,
+        targetBags: bagsNeeded, collectedBags: 0,
         message, timestamp: now, status: "ACTIVE",
         urgency: selectedUrgency, urgencyLabel: u.label, isEmergency: u.isEmergency, urgencyLevel: u.level,
         donorOnWayCount: 0,
         stockSnapshot: {
-          bags: c.stockVal, min: c.min, max: c.max,
+          bags: c.stockVal, min: c.min, max: c.max, zone: c.zone,
           needsDonor: c.need, capturedAt: now,
         },
       });
       await db.ref("broadcast_notifications/" + reqId).set({
         requestId: reqId, hospitalId: uid, hospitalName: App.profile.name || "Rumah Sakit",
-        bloodType: selectedBlood, bagsNeeded,
+        bloodType: selectedBlood, bagsNeeded, targetBags: bagsNeeded, collectedBags: 0,
         urgencyLabel: u.label, message, timestamp: now,
       });
 
@@ -1156,15 +1232,17 @@ registerRoute("hospital/applicants", (view, params, query) => {
             <small class="muted">📍 ${esc(r.locationLabel || "Lokasi belum diatur")}</small>
             <div class="chip-row">${urgencyBadge(r.urgency)}
               <span class="blood-pill ${String(r.bloodType || "").replace("+","pos").replace("-","neg")}">${esc(r.bloodType)}</span>
-              <span class="bags">${r.bagsNeeded} kantong</span></div>
+              <span class="bags">${esc(broadcastProgressLabel(r))}</span></div>
           </div>
         </div>
         <div class="action-row wrap">
           <a class="btn btn-outline" href="#/hospital">← Beranda RS</a>
-          <button class="btn btn-danger" id="ap-cancel-broadcast">Batalkan Siaran</button>
+          <button class="btn btn-danger" id="ap-cancel-broadcast">${esc(hospitalCloseActionLabel(r))}</button>
         </div>
         ${!isVerifiedAccount(App.profile) ? `<div class="banner warn small">⚠️ Akun RS Anda belum terverifikasi KYC. Pengelolaan siaran lama tetap dapat dilakukan, tetapi siaran baru wajib menunggu verifikasi.</div>` : ""}
       </div></div>
+
+      <div class="banner info small">🩸 <strong>${esc(broadcastProgressLabel(r))}</strong> — setiap pendonor yang lolos checkup menyumbang 1 kantong. Siaran tetap aktif sampai target terpenuhi.</div>
 
       <div id="ap-selected" class="selected-panel"></div>
 
@@ -1265,15 +1343,17 @@ registerRoute("hospital/applicants", (view, params, query) => {
       modal({ title: "🔳 QR Penyelesaian Donasi", body: div, wide: true, actions: [{ label: "Tutup", primary: true }] });
     });
 
-    // batalkan siaran
+    // batalkan / tutup kasus lebih awal
     el.querySelector("#ap-cancel-broadcast").onclick = async () => {
       const btn = el.querySelector("#ap-cancel-broadcast");
-      if (!await confirmDialog("Batalkan siaran darurat?", "Pelamar yang masih aktif akan diberi status DIBATALKAN. Pendonor yang sudah selesai tidak diubah.", "Ya, Batalkan Siaran")) return;
+      const originalLabel = btn.textContent;
+      const reason = await promptHospitalCloseReason(r);
+      if (!reason) return;
       btn.disabled = true;
-      btn.textContent = "Membatalkan…";
-      const ok = await cancelHospitalBroadcast(reqId);
+      btn.textContent = "Memproses…";
+      const ok = await cancelHospitalBroadcast(reqId, { reason });
       if (ok) navigate("#/hospital");
-      else if (btn.isConnected) { btn.disabled = false; btn.textContent = "Batalkan Siaran"; }
+      else if (btn.isConnected) { btn.disabled = false; btn.textContent = originalLabel; }
     };
 
     // Pelacakan live ETA + gating tombol scan + auto-tandai tiba.
@@ -1620,6 +1700,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
   page.classList.add("page-checkup");
   const uid = App.user.uid;
   let rendered = false;
+  let latestReq = null;
 
   const checkupSpec = [
     { key: ["Users", donorUid], path: "Users/" + donorUid },
@@ -1635,6 +1716,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
     const app = reqId ? ((root.applicants || {})[reqId] || {})[donorUid] : null;
     if (!donor) { page.innerHTML = `<div class="card"><div class="card-inner">Pendonor tidak ditemukan.</div></div>`; return; }
     const req = reqId ? (((root.emergency_requests || {})[reqId]) || null) : null;
+    latestReq = req;
     const ownsCase = reqId
       ? !!(req && req.hospitalId === App.user.uid && app)
       : !!(checkin && checkin.hospitalId === App.user.uid);
@@ -1661,6 +1743,7 @@ registerRoute("hospital/checkup", (view, params, query) => {
       <div class="card"><div class="card-inner">
         <h3>🩺 Checkup Pendonor</h3>
         <p><strong>${esc(donor.name)}</strong> <span class="blood-pill sm ${String(donor.bloodType).replace("+","pos").replace("-","neg")}">${esc(donor.bloodType)}</span> · <span id="ck-status">${statusBadge(st)}</span></p>
+        ${reqId && req ? `<div class="banner info small">🩸 <strong>${esc(broadcastProgressLabel(req))}</strong> — setiap pendonor yang lolos checkup menyumbang 1 kantong.</div>` : ""}
         <form id="ck" class="form">
           <div class="grid3">
             <label class="field"><span>Sistolik (mmHg)</span><input class="input ckf" id="ck-sys" type="number" placeholder="Contoh: 120 (90–140)" required></label>
@@ -1670,7 +1753,8 @@ registerRoute("hospital/checkup", (view, params, query) => {
             <label class="field"><span>Suhu (°C)</span><input class="input ckf" id="ck-temp" type="number" step="0.1" placeholder="Contoh: 36.5 (36.0–37.5)" required></label>
             <label class="field"><span>Berat hari ini (kg)</span><input class="input ckf" id="ck-wt" type="number" step="0.1" placeholder="Contoh: 60 (min. 45)" required></label>
           </div>
-          <label class="check"><input type="checkbox" id="ck-fit"> Kondisi fisik pendonor fit &amp; tidak mengonsumsi obat</label>
+          <label class="check"><input type="checkbox" id="ck-fit"> Kondisi fisik pendonor fit (tidak lelah / kurang tidur)</label>
+          <label class="check"><input type="checkbox" id="ck-med"> Pendonor sedang mengonsumsi obat-obatan / antibiotik</label>
           <label class="field"><span>Catatan (opsional)</span><textarea class="input" id="ck-notes" rows="2" placeholder="Tambahkan catatan medis pemeriksaan fisik bila ada..."></textarea></label>
           <div class="banner" id="ck-eval"><strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom untuk mengaktifkan tombol aksi.</small></div>
           <div class="checkup-actions">
@@ -1684,60 +1768,88 @@ registerRoute("hospital/checkup", (view, params, query) => {
     form.addEventListener("submit", e => e.preventDefault());
     const evalEl = page.querySelector("#ck-eval");
     const submit = page.querySelector("#ck-submit");
-    let eligible = false, reasons = [];
+    let eligible = false, reasons = [], latestDeferral = null;
 
     function evaluate() {
       const g = id => page.querySelector(id).value.trim();
       const vals = ["#ck-sys","#ck-dia","#ck-hb","#ck-pulse","#ck-temp","#ck-wt"].map(g);
       if (vals.some(v => !v)) { evalEl.className = "banner warn"; evalEl.innerHTML = "<strong>MENUNGGU INPUT DATA CHECKUP</strong><br><small>Lengkapi seluruh kolom pemeriksaan di atas untuk mengaktifkan tombol aksi.</small>"; submit.disabled = true; submit.className = "btn btn-muted btn-block btn-lg"; submit.textContent = "Isi Data Checkup Lengkap"; return; }
-      const sys = +vals[0], dia = +vals[1], hb = +vals[2], pulse = +vals[3], temp = +vals[4], wt = +vals[5];
-      reasons = [];
-      if (sys < 90 || sys > 140 || dia < 60 || dia > 90) reasons.push(`Tekanan darah ${sys}/${dia} mmHg di luar batas normal (90–140 / 60–90 mmHg).`);
-      if (hb < 12.5) reasons.push(`Kadar Hemoglobin ${hb} g/dL di bawah syarat donor (min. 12.5 g/dL).`);
-      if (pulse < 60 || pulse > 100) reasons.push(`Denyut nadi ${pulse} bpm di luar rentang normal (60 – 100 bpm).`);
-      if (temp < 36.0 || temp > 37.5) reasons.push(`Suhu tubuh ${temp} °C di luar batas aman (36.0 – 37.5 °C).`);
-      if (wt < 45) reasons.push(`Berat badan ${wt} kg kurang dari batas minimal 45 kg.`);
-      if (!page.querySelector("#ck-fit").checked) reasons.push("Kondisi fisik pendonor sedang tidak fit atau baru mengonsumsi obat.");
+      latestDeferral = donorCheckupDeferral({
+        systolic: vals[0], diastolic: vals[1], hemoglobin: vals[2],
+        pulse: vals[3], temperature: vals[4], weight: vals[5],
+        fit: page.querySelector("#ck-fit").checked,
+        medication: page.querySelector("#ck-med").checked,
+      });
+      reasons = latestDeferral.reasons;
 
       submit.disabled = false;
       if (reasons.length === 0) {
         eligible = true;
+        const target = broadcastTargetBags(latestReq);
+        const nextCollected = broadcastCollectedBags(latestReq) + 1;
+        const finalBag = nextCollected >= target;
         evalEl.className = "banner ok";
-        evalEl.innerHTML = "<strong>✓ PENDONOR MEMENUHI SYARAT MEDIS</strong><br><small>Seluruh indikator tanda vital & hemoglobin normal. Tekan tombol saat pengambilan darah selesai.</small>";
+        evalEl.innerHTML = `<strong>✓ PENDONOR MEMENUHI SYARAT MEDIS</strong><br><small>Seluruh indikator tanda vital & hemoglobin normal. Setiap pendonor menyumbang 1 kantong. Tekan tombol saat pengambilan darah selesai.</small>`;
         submit.className = "btn btn-success btn-block btn-lg";
-        submit.textContent = "✓ Donor Selesai · Tutup Kasus";
+        submit.textContent = finalBag
+          ? `Donor Selesai · Tutup Kasus (${nextCollected}/${target} Kantong)`
+          : `Donor Selesai · Cari Pendonor Lain (${nextCollected}/${target} Kantong)`;
       } else {
         eligible = false;
         evalEl.className = "banner danger";
-        evalEl.innerHTML = "<strong>✕ INDIKASI TIDAK LAYAK DONOR</strong><br><small>" + reasons.map(r => "• " + esc(r)).join("<br>") + "</small>";
+        evalEl.innerHTML = `<strong>✕ INDIKASI TIDAK LAYAK DONOR — PENANGGUHAN ${esc(latestDeferral.durationText)}</strong><br><small>` + reasons.map(r => "• " + esc(r)).join("<br>") + `</small>`;
         submit.className = "btn btn-danger btn-block btn-lg";
         submit.textContent = "Cari Pendonor Lain";
       }
     }
-    ["#ck-sys","#ck-dia","#ck-hb","#ck-pulse","#ck-temp","#ck-wt","#ck-fit"].forEach(sel =>
+    ["#ck-sys","#ck-dia","#ck-hb","#ck-pulse","#ck-temp","#ck-wt","#ck-fit","#ck-med"].forEach(sel =>
       page.querySelector(sel).addEventListener("input", evaluate));
 
     submit.onclick = async () => {
       const g = id => page.querySelector(id).value.trim();
       const now = Date.now();
+      let fresh = latestReq || req;
+      if (reqId) {
+        try { fresh = (await db.ref("emergency_requests/" + reqId).once("value")).val() || fresh; } catch (e) { /* pakai snapshot terakhir */ }
+      }
+      const targetBags = broadcastTargetBags(fresh);
+      const collectedBefore = broadcastCollectedBags(fresh);
+      const nextCollected = collectedBefore + 1;
+      const finalBag = nextCollected >= targetBags;
+      const checkupInput = {
+        systolic: g("#ck-sys"), diastolic: g("#ck-dia"), hemoglobin: g("#ck-hb"),
+        pulse: g("#ck-pulse"), temperature: g("#ck-temp"), weight: g("#ck-wt"),
+        fit: page.querySelector("#ck-fit").checked,
+        medication: page.querySelector("#ck-med").checked,
+      };
+      const deferral = donorCheckupDeferral(checkupInput, now);
+      // Gunakan hasil evaluasi terbaru sebagai sumber kebenaran saat menyimpan.
+      eligible = deferral.eligible;
+      reasons = deferral.reasons;
       const record = {
         donorUid, donorName: donor.name, bloodType: donor.bloodType,
         requestId: reqId || "", hospitalId: uid, hospitalName: App.profile.name,
-        systolic: g("#ck-sys"), diastolic: g("#ck-dia"), hemoglobin: g("#ck-hb"),
-        pulse: g("#ck-pulse"), temperature: g("#ck-temp"), weight: g("#ck-wt"),
+        systolic: checkupInput.systolic, diastolic: checkupInput.diastolic,
+        hemoglobin: checkupInput.hemoglobin, pulse: checkupInput.pulse,
+        temperature: checkupInput.temperature, weight: checkupInput.weight,
+        fit: checkupInput.fit, medication: checkupInput.medication,
         notes: g("#ck-notes"), eligible, reason: reasons.join("\n"),
+        deferralHours: deferral.hours || 0,
+        deferralDurationText: deferral.durationText || "",
         checkedAt: now, checkedAtStr: `${fmtTime(now)} · ${fmtDate(now)}`,
       };
       const doSave = async () => {
         await db.ref("checkupResults/" + donorUid + "/" + now).set(record);
         if (eligible) {
-          // Tutup kasus: tulis riwayat & status pemulihan lebih dulu agar layar
-          // pendonor sudah memiliki data saat berpindah ke halaman terima kasih.
+          // Setiap pendonor yang lolos checkup menyumbang tepat 1 kantong.
+          // Tulis riwayat & status pemulihan lebih dulu agar layar pendonor
+          // sudah memiliki data saat berpindah ke halaman terima kasih.
           await db.ref("donorHistory/" + donorUid).push({
             hospitalId: uid, hospitalName: App.profile.name,
             bloodType: donor.bloodType || (req && req.bloodType) || "-",
             date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
             requestId: reqId || "", status: "BERHASIL",
+            targetBags, collectedBags: nextCollected,
           });
           await db.ref("Users/" + donorUid).update({
             totalDonation: Number(donor.totalDonation || 0) + 1,
@@ -1747,55 +1859,77 @@ registerRoute("hospital/checkup", (view, params, query) => {
             await db.ref("applicants/" + reqId + "/" + donorUid).update({
               status: "COMPLETED", completedAt: now,
             });
-            await db.ref("emergency_requests/" + reqId).update({
-              status: "COMPLETED", completedAt: now, selectedDonorUid: null, donorOnWayCount: 0,
-            });
-            await db.ref("broadcast_notifications/" + reqId).remove();
+            const reqUpdate = {
+              collectedBags: nextCollected,
+              targetBags,
+              selectedDonorUid: null,
+              donorOnWayCount: 0,
+              updatedAt: now,
+            };
+            if (finalBag) {
+              reqUpdate.status = "COMPLETED";
+              reqUpdate.completedAt = now;
+              reqUpdate.closeReason = `Kuota siaran terpenuhi (${nextCollected}/${targetBags} kantong).`;
+            }
+            await db.ref("emergency_requests/" + reqId).update(reqUpdate);
 
-            // Kuota siaran sudah terpenuhi: tutup semua pelamar lain yang masih
-            // aktif agar tidak tertinggal di beranda mereka sebagai "Menunggu
-            // Persetujuan" dan tidak memblokir pendaftaran di siaran lain.
-            // Baca ulang node pelamar agar pendaftar yang masuk setelah halaman
-            // checkup dibuka juga ikut dibersihkan.
-            const otherApps = ((await db.ref("applicants/" + reqId).once("value")).val()) ||
-              ((root.applicants || {})[reqId]) || {};
-            for (const [otherUid, otherApp] of Object.entries(otherApps)) {
-              if (!otherApp || otherUid === donorUid) continue;
-              if (!["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(otherApp.status)) continue;
-              const otherName = otherApp.donorName || "Pendonor";
-              const closeReason = "Siaran darurat ini telah terpenuhi oleh pendonor lain. Pendaftaran Anda ditutup tanpa penalti kelayakan.";
-              try {
-                await db.ref("applicants/" + reqId + "/" + otherUid).update({
-                  status: "CANCELLED", cancelledAt: now, cancellationReason: closeReason,
-                });
-                const otherCheckin = (await db.ref("checkins/" + otherUid).once("value")).val();
-                if (otherCheckin && (!otherCheckin.requestId || otherCheckin.requestId === reqId)) {
-                  await db.ref("checkins/" + otherUid).remove();
+            if (finalBag) {
+              await db.ref("broadcast_notifications/" + reqId).remove();
+
+              // Kuota siaran sudah terpenuhi: tutup semua pelamar lain yang
+              // masih aktif. Baca ulang node pelamar agar pendaftar yang masuk
+              // setelah halaman checkup dibuka juga ikut dibersihkan.
+              const closeReason = `Kuota siaran darurat telah terpenuhi (${nextCollected}/${targetBags} kantong). Pendaftaran Anda ditutup tanpa penalti kelayakan.`;
+              const otherApps = ((await db.ref("applicants/" + reqId).once("value")).val()) ||
+                ((root.applicants || {})[reqId]) || {};
+              for (const [otherUid, otherApp] of Object.entries(otherApps)) {
+                if (!otherApp || otherUid === donorUid) continue;
+                if (!["PENDING", "APPROVED", "ARRIVED", "DONATING"].includes(otherApp.status)) continue;
+                const otherName = otherApp.donorName || "Pendonor";
+                try {
+                  await db.ref("applicants/" + reqId + "/" + otherUid).update({
+                    status: "CANCELLED", cancelledAt: now, cancellationReason: closeReason, cancelReason: closeReason,
+                  });
+                  const otherCheckin = (await db.ref("checkins/" + otherUid).once("value")).val();
+                  if (otherCheckin && (!otherCheckin.requestId || otherCheckin.requestId === reqId)) {
+                    await db.ref("checkins/" + otherUid).remove();
+                  }
+                  await db.ref("donorHistory/" + otherUid).push({
+                    hospitalId: uid, hospitalName: App.profile.name,
+                    bloodType: otherApp.bloodType || (req && req.bloodType) || "-",
+                    date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
+                    requestId: reqId, status: "DIBATALKAN", rejectionReason: closeReason,
+                  });
+                  await appendHospitalMessage(uid, App.profile.name, otherUid, otherName, reqId,
+                    `🙏 Siaran darurat di ${App.profile.name || "rumah sakit"} telah terpenuhi oleh pendonor lain. Pendaftaran Anda ditutup. Terima kasih atas kesediaan Anda.`).catch(() => {});
+                } catch (e) {
+                  // Jangan gagalkan penutupan kasus utama hanya karena satu
+                  // pembersihan pelamar lain mengalami kendala jaringan.
                 }
-                await db.ref("donorHistory/" + otherUid).push({
-                  hospitalId: uid, hospitalName: App.profile.name,
-                  bloodType: otherApp.bloodType || (req && req.bloodType) || "-",
-                  date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
-                  requestId: reqId, status: "DIBATALKAN", rejectionReason: closeReason,
-                });
-                await appendHospitalMessage(uid, App.profile.name, otherUid, otherName, reqId,
-                  `🙏 Siaran darurat di ${App.profile.name || "rumah sakit"} telah terpenuhi oleh pendonor lain. Pendaftaran Anda ditutup. Terima kasih atas kesediaan Anda.`).catch(() => {});
-              } catch (e) {
-                // Jangan gagalkan penutupan kasus utama hanya karena satu
-                // pembersihan pelamar lain mengalami kendala jaringan.
               }
             }
           }
           await db.ref("checkins/" + donorUid).update({ status: "COMPLETED", completedAt: now });
-          await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
-            "🎉 Terima kasih telah mendonorkan darah Anda! Kasus donasi dinyatakan selesai. " +
-            "Silakan istirahat, banyak minum air putih, dan konsumsi makanan bergizi. Hindari aktivitas berat selama 24 jam.");
-          toast("Donor selesai — kasus ditutup dan riwayat tercatat.", "success");
+          if (finalBag) {
+            await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
+              "🎉 Terima kasih telah mendonorkan darah Anda! Kasus donasi dinyatakan selesai. " +
+              "Silakan istirahat, banyak minum air putih, dan konsumsi makanan bergizi. Hindari aktivitas berat selama 24 jam.");
+            toast(`Donor selesai — ${nextCollected}/${targetBags} kantong terpenuhi. Kasus ditutup.`, "success");
+          } else {
+            await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
+              `🎉 Terima kasih telah mendonorkan darah Anda! 1 kantong tercatat (${nextCollected}/${targetBags} kantong). ` +
+              "Siaran masih aktif untuk mencari pendonor berikutnya. Silakan istirahat dan banyak minum air putih.");
+            toast(`Donor selesai — ${nextCollected}/${targetBags} kantong terkumpul. Siaran tetap aktif.`, "success");
+          }
         } else {
           // Cari pendonor lain: keluarkan dari antrean, siaran tetap aktif.
+          // Durasi penangguhan mengikuti parameter medis yang gagal (paling lama).
           const reasonText = reasons.join(" ");
+          const deferralReason = `Belum lolos pemeriksaan kesehatan pra-donor. ${reasonText} Penangguhan ${deferral.durationText || fmtDeferralDurationText(deferral.hours)}.`;
           await db.ref("checkins/" + donorUid).update({
             status: "NOT_ELIGIBLE", notEligibleAt: now, rejectionReason: reasonText,
+            ineligibleUntil: deferral.until || (now + deferral.hours * 3600 * 1000),
+            ineligibleDurationText: deferral.durationText,
           });
           await db.ref("donorHistory/" + donorUid).push({
             hospitalId: uid, hospitalName: App.profile.name,
@@ -1803,15 +1937,22 @@ registerRoute("hospital/checkup", (view, params, query) => {
             date: fmtDate(now), arriveTime: fmtTime(now), timestamp: now,
             requestId: reqId || "", status: "GAGAL",
             rejectionReason: reasonText,
+            ineligibleUntil: deferral.until || (now + deferral.hours * 3600 * 1000),
+            ineligibleDurationText: deferral.durationText,
           });
           await db.ref("Users/" + donorUid).update({
-            ...donorDeferralState(`Belum lolos pemeriksaan kesehatan pra-donor. ${reasonText}`, now),
+            ...donorDeferralState(deferralReason, now, {
+              hours: deferral.hours,
+              durationText: deferral.durationText,
+            }),
           });
           if (reqId) {
             // Hapus dari antrean broadcast dan kosongkan panel "Pendonor Terpilih".
             // Siaran darurat TIDAK ditutup agar RS dapat memilih pendonor lain.
             await db.ref("applicants/" + reqId + "/" + donorUid).update({
               status: "NOT_ELIGIBLE", notEligibleAt: now, rejectionReason: reasonText,
+              ineligibleUntil: deferral.until || (now + deferral.hours * 3600 * 1000),
+              ineligibleDurationText: deferral.durationText,
             });
             const refCount = db.ref("emergency_requests/" + reqId + "/donorOnWayCount");
             const cur = (await refCount.once("value")).val() || 0;
@@ -1819,16 +1960,22 @@ registerRoute("hospital/checkup", (view, params, query) => {
             await db.ref("emergency_requests/" + reqId + "/selectedDonorUid").remove();
           }
           await appendHospitalMessage(uid, App.profile.name, donorUid, donor.name, reqId,
-            `🙏 Mohon maaf, hasil pemeriksaan menunjukkan Anda belum dapat mendonorkan darah saat ini. ${reasonText} Anda dapat mencoba kembali setelah 24 jam. Terima kasih atas niat baik Anda.`);
-          toast("Pendonor dikeluarkan dari antrean. Siaran tetap aktif.", "info");
+            `🙏 Mohon maaf, hasil pemeriksaan menunjukkan Anda belum dapat mendonorkan darah saat ini. ${reasonText} Anda ditangguhkan selama ${deferral.durationText || fmtDeferralDurationText(deferral.hours)}. Terima kasih atas niat baik Anda.`);
+          toast(`Pendonor dikeluarkan dari antrean (penangguhan ${deferral.durationText || fmtDeferralDurationText(deferral.hours)}). Siaran tetap aktif.`, "info");
         }
-        navigate(eligible ? "#/hospital" : (reqId ? "#/hospital/applicants/" + reqId : "#/hospital"));
+        navigate(eligible ? (finalBag || !reqId ? "#/hospital" : "#/hospital/applicants/" + reqId) : (reqId ? "#/hospital/applicants/" + reqId : "#/hospital"));
       };
 
       if (eligible) {
-        if (await confirmDialog("Tutup kasus donor?", "Pendonor dinyatakan layak. Kasus akan ditutup, riwayat tercatat Berhasil, dan siaran darurat dihentikan.", "Ya, Tutup Kasus")) doSave();
+        if (await confirmDialog(
+          finalBag ? "Tutup kasus donor?" : "Donor selesai — cari pendonor lain?",
+          finalBag
+            ? `Pendonor dinyatakan layak. Ini adalah kantong terakhir (${nextCollected}/${targetBags}), sehingga kasus ditutup, riwayat tercatat Berhasil, dan siaran darurat dihentikan.`
+            : `Pendonor dinyatakan layak. 1 kantong akan dicatat (${nextCollected}/${targetBags} kantong). Siaran tetap AKTIF dan Anda kembali ke antrean untuk memilih pendonor berikutnya.`,
+          finalBag ? "Ya, Tutup Kasus" : "Ya, Cari Pendonor Lain"
+        )) doSave();
       } else {
-        if (await confirmDialog("Tandai tidak layak?", "Alasan medis:\n" + reasons.join("\n") + "\n\nPendonor akan diberitahu dan Anda kembali ke daftar antrean.", "Ya, Cari Pendonor Lain")) doSave();
+        if (await confirmDialog("Tandai tidak layak?", "Alasan medis:\n" + reasons.join("\n") + `\n\nPenangguhan otomatis: ${deferral.durationText}.\n\nPendonor akan diberitahu dan Anda kembali ke daftar antrean.`, "Ya, Cari Pendonor Lain")) doSave();
       }
     };
   });
