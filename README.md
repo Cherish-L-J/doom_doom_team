@@ -68,6 +68,7 @@ web/
 | AdminHomeActivity | `#/admin` |
 | AdminKycActivity | `#/admin/kyc` |
 | AdminMapActivity | `#/admin/map` |
+| Riwayat Broadcast & Donasi (admin) | `#/admin/history` |
 | Feed siaran publik (guest/read-only) | `#/broadcast` |
 | Broadcast publik (guest/read-only) | `#/broadcast/:kind/:id` (`kind` = `emergency` atau `stock`) |
 

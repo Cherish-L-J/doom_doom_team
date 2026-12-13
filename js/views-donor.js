@@ -939,6 +939,7 @@ registerRoute("profile", (view) => {
         <button class="btn btn-outline" id="pf-edit">✏️ Edit Profil</button>
         ${role === "DONOR" ? `<a class="btn btn-outline" href="#/history">📜 Riwayat Donasi</a>` : ""}
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin">📜 Riwayat &amp; Monitoring</a>` : ""}
+        ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/history">📚 Riwayat Broadcast &amp; Donasi</a>` : ""}
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/kyc?filter=PENDING">🪪 Verifikasi KYC</a>` : ""}
         ${role === "ADMIN" ? `<a class="btn btn-outline" href="#/admin/map">🗺️ Peta &amp; Pemindaian</a>` : ""}
         ${role !== "ADMIN" ? `<a class="btn btn-outline" href="#/verify">🪪 Status Verifikasi</a>` : ""}

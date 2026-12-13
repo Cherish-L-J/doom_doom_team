@@ -787,6 +787,635 @@ registerRoute("admin/kyc", (view, params, query) => {
   });
 });
 
+// ---------------------------------------------------------------- RIWAYAT BROADCAST & DONASI (GLOBAL)
+// Badge status donasi disederhanakan menjadi empat tahap yang mudah dibaca admin.
+function ahDonationBadge(raw) {
+  const k = String(raw || "").toUpperCase();
+  if (["COMPLETED", "BERHASIL", "SELESAI"].includes(k)) {
+    return { key: "SELESAI", label: "✓ Selesai", cls: "badge-ok" };
+  }
+  if (["CANCELLED", "DIBATALKAN"].includes(k)) {
+    return { key: "DIBATALKAN", label: "✕ Dibatalkan", cls: "badge-low" };
+  }
+  if (["GAGAL", "NOT_ELIGIBLE", "REJECTED", "DITOLAK"].includes(k)) {
+    return { key: "GAGAL", label: "⚠ Gagal Check-up", cls: "badge-urgent" };
+  }
+  return { key: "BERJALAN", label: "⏳ Berjalan", cls: "badge-info" };
+}
+
+// Status broadcast darurat + siaran stok rutin dalam satu kosakata filter.
+function ahBroadcastBadge(kind, raw) {
+  if (kind === "stock") return { key: "STOK", label: "📦 Stok Rutin Aktif", cls: "badge-info" };
+  const k = String(raw || "ACTIVE").toUpperCase();
+  if (k === "ACTIVE") return { key: "AKTIF", label: "🚨 Aktif", cls: "badge-urgent" };
+  if (["COMPLETED", "FULFILLED", "TERPENUHI"].includes(k)) {
+    return { key: "SELESAI", label: "✓ Selesai / Terpenuhi", cls: "badge-ok" };
+  }
+  if (k === "CANCELLED") return { key: "DIBATALKAN", label: "✕ Dibatalkan", cls: "badge-low" };
+  return { key: "LAIN", label: statusLabel(k), cls: "badge-low" };
+}
+
+// Semua siaran darurat + stok rutin dari SELURUH rumah sakit (tanpa filter UID).
+function ahBuildBroadcasts(root, users) {
+  const items = [];
+  Object.entries(root.emergency_requests || {}).forEach(([id, r]) => {
+    if (!r) return;
+    const hosp = users[r.hospitalId] || {};
+    items.push({
+      id,
+      kind: "emergency",
+      hospitalId: r.hospitalId || "",
+      raw: r,
+      hospital: r.hospitalName || hosp.name || "Rumah Sakit",
+      bloodType: r.bloodType || "-",
+      urgency: r.urgency || "LOW",
+      bags: broadcastProgressLabel(r),
+      timestamp: Number(r.timestamp || r.updatedAt || 0),
+      status: ahBroadcastBadge("emergency", r.status),
+    });
+  });
+  Object.entries(root.normal_broadcasts || {}).forEach(([id, b]) => {
+    if (!b) return;
+    const hosp = users[id] || {};
+    const needed = BLOOD_TYPES.filter(t => (b.needs || {})[t]);
+    items.push({
+      id,
+      kind: "stock",
+      hospitalId: b.hospitalId || id,
+      raw: b,
+      hospital: b.hospitalName || hosp.name || "Rumah Sakit",
+      bloodType: needed.length ? needed.join(", ") : "—",
+      urgency: "",
+      bags: needed.length ? `${needed.length} golongan dibutuhkan` : "Tidak ada golongan ditandai",
+      timestamp: Number(b.timestamp || b.updatedAt || 0),
+      status: ahBroadcastBadge("stock", b.status),
+    });
+  });
+  return items.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+// Gabungkan riwayat final (donorHistory) dengan pengajuan aktif (applicants)
+// agar status "Berjalan" juga terlihat, tanpa menduplikasi catatan final.
+function ahBuildDonations(root, users) {
+  const items = [];
+  const seen = new Set();
+  Object.entries(root.donorHistory || {}).forEach(([uid, entries]) => {
+    Object.entries(entries || {}).forEach(([key, h]) => {
+      if (!h) return;
+      const u = users[uid] || {};
+      const requestId = String(h.requestId || "");
+      if (requestId) seen.add(requestId + "::" + uid);
+      items.push({
+        id: uid + "::" + key,
+        kind: "history",
+        donorUid: uid,
+        requestId,
+        historyKey: key,
+        raw: h,
+        donor: h.donorName || u.name || "Pendonor",
+        hospital: h.hospitalName || (users[h.hospitalId] || {}).name || "Rumah Sakit",
+        bloodType: h.bloodType || u.bloodType || "-",
+        timestamp: Number(h.timestamp || h.arrivedAt || 0),
+        status: ahDonationBadge(h.status),
+        source: "Riwayat",
+      });
+    });
+  });
+  Object.entries(root.applicants || {}).forEach(([reqId, byDonor]) => {
+    Object.entries(byDonor || {}).forEach(([uid, a]) => {
+      if (!a) return;
+      const key = reqId + "::" + uid;
+      const status = ahDonationBadge(a.status);
+      if (status.key !== "BERJALAN" && seen.has(key)) return;
+      const u = users[uid] || {};
+      items.push({
+        id: key,
+        kind: "applicant",
+        donorUid: uid,
+        requestId: reqId,
+        raw: a,
+        donor: a.donorName || u.name || "Pendonor",
+        hospital: a.hospitalName || (users[a.hospitalId] || {}).name || "Rumah Sakit",
+        bloodType: a.bloodType || u.bloodType || "-",
+        timestamp: Number(a.applyTime || a.approvedAt || a.arrivedAt || 0),
+        status,
+        source: status.key === "BERJALAN" ? "Pengajuan" : "Riwayat",
+      });
+    });
+  });
+  return items.sort((a, b) => b.timestamp - a.timestamp);
+}
+
+// ---------------------------------------------------------------- INSPEKSI DETAIL (READ-ONLY)
+function ahBloodPill(type) {
+  const t = String(type || "-");
+  return `<span class="blood-pill sm ${t.replace("+", "pos").replace("-", "neg")}">${esc(t)}</span>`;
+}
+
+// Ambil hasil check-up terbaru milik satu pendonor untuk siaran tertentu.
+function ahCheckupFor(results, requestId) {
+  const all = Object.entries(results || {}).map(([key, v]) => ({ key: Number(key), ...(v || {}) }));
+  const rid = String(requestId || "");
+  let rows = all.filter(r => String(r.requestId || "") === rid);
+  if (!rows.length && rid) rows = all; // toleransi data lama tanpa requestId
+  rows.sort((a, b) => Number(b.checkedAt || b.key || 0) - Number(a.checkedAt || a.key || 0));
+  return rows[0] || null;
+}
+
+// Data check-up & check-in dibaca saat detail dibuka saja, agar halaman daftar
+// tetap ringan meski riwayat check-up terus bertambah.
+async function ahLoadDonorInspection(donorUid) {
+  const out = { results: {}, checkin: null };
+  if (!donorUid) return out;
+  try {
+    const [resultsSnap, checkinSnap] = await Promise.all([
+      db.ref("checkupResults/" + donorUid).once("value"),
+      db.ref("checkins/" + donorUid).once("value"),
+    ]);
+    out.results = resultsSnap.val() || {};
+    out.checkin = checkinSnap.val() || null;
+  } catch (e) { /* data inspeksi opsional — tampilkan info yang tersedia */ }
+  return out;
+}
+
+function ahCheckupOutcome(ck) {
+  if (!ck) return { cls: "badge-low", label: "Belum ada data check-up" };
+  return ck.eligible
+    ? { cls: "badge-ok", label: "✓ Lolos check-up" }
+    : { cls: "badge-urgent", label: "✕ Tidak lolos check-up" };
+}
+
+function ahVitalsGrid(ck) {
+  if (!ck) return "";
+  const cell = (label, value, unit) => `
+    <div class="ah-vital"><small>${esc(label)}</small><strong>${value ? esc(value) + (unit || "") : "-"}</strong></div>`;
+  const when = ck.checkedAtStr || (ck.checkedAt ? fmtDateTime(ck.checkedAt) : "");
+  return `
+    <div class="ah-vitals">
+      ${cell("Sistolik", ck.systolic, " mmHg")}
+      ${cell("Diastolik", ck.diastolic, " mmHg")}
+      ${cell("Hemoglobin", ck.hemoglobin, " g/dL")}
+      ${cell("Nadi", ck.pulse, " bpm")}
+      ${cell("Suhu", ck.temperature, " °C")}
+      ${cell("Berat", ck.weight, " kg")}
+    </div>
+    <p class="muted small">Kondisi fit: <b>${ck.fit ? "Ya" : "Tidak"}</b> · Konsumsi obat: <b>${ck.medication ? "Ya" : "Tidak"}</b>${when ? ` · Diperiksa ${esc(when)}` : ""}</p>
+    ${ck.notes ? `<p class="muted small">📝 ${esc(ck.notes)}</p>` : ""}`;
+}
+
+function ahTimeline(steps) {
+  return `<ol class="ah-timeline">${steps.map(s => `
+    <li class="${s.done ? "done" : ""}">
+      <span class="ah-dot">${s.done ? "✓" : "•"}</span>
+      <div class="ah-step">
+        <strong>${esc(s.label)}</strong>
+        <small class="muted">${esc(s.meta || "Belum tercatat")}</small>
+      </div>
+    </li>`).join("")}</ol>`;
+}
+
+function ahOpenBroadcastDetail(item, root) {
+  const body = document.createElement("div");
+  body.className = "ah-detail";
+  body.innerHTML = `<div class="empty">Memuat detail siaran…</div>`;
+  modal({
+    title: item.kind === "stock" ? "Detail Siaran Stok Rutin" : "Detail Siaran Darurat",
+    body,
+    wide: true,
+    actions: [{ label: "← Kembali", value: null }],
+  });
+
+  const r = item.raw || {};
+  const users = root.Users || {};
+  const hospital = users[item.hospitalId] || {};
+  const isStock = item.kind === "stock";
+  const needTypes = BLOOD_TYPES.filter(t => (r.needs || {})[t]);
+  const address = formatFullAddress(hospital) || r.locationLabel || hospital.locationLabel || "";
+  const created = r.timestamp || r.createdAt || 0;
+  const updated = r.updatedAt || 0;
+  const closed = r.completedAt || r.cancelledAt || r.closedAt || 0;
+  const closeReason = r.closeReason || r.cancelReason || r.cancellationReason || "";
+
+  const donorRowsPromise = isStock ? Promise.resolve([]) : (async () => {
+    const appMap = new Map(Object.entries((root.applicants || {})[item.id] || {}).filter(([, a]) => a));
+    // Sertakan pendonor yang sudah dihapus dari antrean aktif (mis. batal sendiri)
+    // tetapi masih tercatat pada donorHistory siaran ini.
+    Object.entries(root.donorHistory || {}).forEach(([uid, entries]) => {
+      if (appMap.has(uid)) return;
+      const rows = Object.values(entries || {})
+        .filter(h => h && String(h.requestId || "") === String(item.id))
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      if (!rows.length) return;
+      const h = rows[0];
+      const hs = String(h.status || "").toUpperCase();
+      appMap.set(uid, {
+        donorUid: uid,
+        donorName: h.donorName || "",
+        bloodType: h.bloodType || "",
+        applyTime: h.timestamp || 0,
+        arriveTime: h.arriveTime || "",
+        status: h.status || "DIBATALKAN",
+        rejectionReason: h.rejectionReason || "",
+        cancelReason: h.cancelReason || "",
+        completedAt: hs === "BERHASIL" ? h.timestamp : undefined,
+        cancelledAt: ["DIBATALKAN", "CANCELLED"].includes(hs) ? h.timestamp : undefined,
+        notEligibleAt: ["GAGAL", "NOT_ELIGIBLE", "REJECTED"].includes(hs) ? h.timestamp : undefined,
+        historyOnly: true,
+      });
+    });
+    const apps = [...appMap.entries()].sort((a, b) => (a[1].applyTime || 0) - (b[1].applyTime || 0));
+    const inspections = await Promise.all(apps.map(([uid]) => ahLoadDonorInspection(uid)));
+    return apps.map(([uid, a], i) => ({ uid, a, inspection: inspections[i] }));
+  })();
+
+  donorRowsPromise.then((rows) => {
+    const donorList = rows.length ? `<div class="feed">${rows.map(({ uid, a, inspection }) => {
+      const d = users[uid] || {};
+      const ck = ahCheckupFor(inspection.results, item.id);
+      const outcome = ahCheckupOutcome(ck);
+      const appStatus = String(a.status || "").toUpperCase();
+      const finishedOk = ["COMPLETED", "BERHASIL"].includes(appStatus);
+      const pendingReason = a.cancellationReason || a.cancelReason || a.rejectionReason ||
+        (ck && !ck.eligible ? ck.reason : "") ||
+        ((inspection.checkin && inspection.checkin.rejectionReason) || "");
+      return `<div class="req-card hist">
+        <div class="req-top">
+          <strong>🩸 ${esc(a.donorName || d.name || "Pendonor")} ${ahBloodPill(a.bloodType || d.bloodType || "-")}</strong>
+          ${statusBadge(a.status || "PENDING")}
+        </div>
+        <div class="req-main">
+          <small class="muted">📝 ${a.historyOnly ? "Tercatat" : "Mendaftar"} ${a.applyTime ? esc(fmtDateTime(a.applyTime)) : "-"}${a.historyOnly ? "" : ` · 📍 ±${Number(a.distanceKm || 0).toFixed(1)} km`}</small>
+          ${a.approvedAt ? `<small class="muted">✅ Disetujui ${esc(fmtDateTime(a.approvedAt))}</small>` : ""}
+          ${a.arriveTime ? `<small class="muted">${a.historyOnly && !finishedOk ? "🕒 Dicatat" : "🏥 Tiba"} ${esc(a.arriveTime)}</small>` : ""}
+          ${a.totalDonation != null ? `<small class="muted">🩸 Riwayat donor: ${esc(a.totalDonation)}× · terakhir ${esc(a.lastDonationDate || "-")}</small>` : ""}
+          <div class="chip-row"><span class="badge ${outcome.cls}">${outcome.label}</span>
+            ${ck ? `<span class="muted small">HB ${esc(ck.hemoglobin || "-")} g/dL · ${esc(ck.systolic || "-")}/${esc(ck.diastolic || "-")} mmHg</span>` : ""}
+          </div>
+          ${pendingReason ? `<p class="req-msg danger" style="white-space:pre-line">📝 ${esc(pendingReason)}</p>` : ""}
+          ${ahVitalsGrid(ck)}
+        </div>
+      </div>`;
+    }).join("")}</div>` : `<p class="muted small">Belum ada pendonor yang mendaftar pada siaran ini.</p>`;
+
+    const statusHTML = isStock
+      ? `<span class="badge ${item.status.cls}">${esc(item.status.label)}</span>`
+      : `${urgencyBadge(r.urgency)} ${hospitalRequestStatusBadge(r)}`;
+    const notesHTML = isStock
+      ? (needTypes.length
+        ? `<div class="chip-row">${needTypes.map(t => ahBloodPill(t)).join("")}</div>
+           <p class="muted small">Siaran stok rutin mengikuti stok darah rumah sakit dan tidak memiliki antrean pendonor.</p>`
+        : `<p class="muted small">Tidak ada golongan darah yang ditandai pada siaran ini.</p>`)
+      : (r.message
+        ? `<blockquote class="note">${esc(r.message)}</blockquote>`
+        : `<p class="muted small">Rumah sakit tidak menuliskan catatan tambahan.</p>`);
+    const collected = Math.min(broadcastCollectedBags(r), broadcastTargetBags(r));
+    const target = broadcastTargetBags(r);
+
+    body.innerHTML = `
+      <div class="chip-row">${statusHTML}</div>
+      <h4>🏥 ${esc(r.hospitalName || hospital.name || "Rumah Sakit")}</h4>
+      <p class="muted small">📍 ${esc(address || "Alamat rumah sakit belum diatur")}</p>
+      ${hospital.phone ? `<p class="muted small">📱 ${esc(hospital.phone)}</p>` : ""}
+      <div class="stat-row">
+        <div class="stat"><small>${isStock ? "Golongan Dibutuhkan" : "Target Kebutuhan"}</small><strong>${isStock ? `${needTypes.length} golongan` : `${target} kantong`}</strong></div>
+        <div class="stat"><small>Terkumpul</small><strong>${isStock ? "—" : `${collected} / ${target}`}</strong></div>
+        <div class="stat"><small>Dibuat</small><strong>${created ? esc(fmtDateTime(created)) : "-"}</strong></div>
+      </div>
+      ${isStock && needTypes.length ? `<div class="ah-vitals">${needTypes.map(t => {
+        const stock = Number((hospital.stock || {})[t] || 0);
+        const min = Number((hospital.stock_min || {})[t] || 0);
+        return `<div class="ah-vital"><small>Stok ${esc(t)}</small><strong>${stock} kantong</strong>${min ? `<small class="muted">min. ${min}</small>` : ""}</div>`;
+      }).join("")}</div>` : ""}
+      <p class="muted small">${updated ? `Diperbarui ${esc(fmtDateTime(updated))}` : ""}${closed ? `${updated ? " · " : ""}Ditutup ${esc(fmtDateTime(closed))}` : ""}</p>
+      <h4 class="form-sub">📝 Catatan Rumah Sakit</h4>
+      ${notesHTML}
+      ${closeReason ? `<div class="banner warn small" style="white-space:pre-line">📝 ${r.status === "CANCELLED" ? "Alasan pembatalan" : "Alasan penutupan"}: ${esc(closeReason)}</div>` : ""}
+      ${isStock ? "" : `<h4 class="form-sub">🧑‍🤝‍🧑 Pendonor yang Mendaftar (${rows.length})</h4>${donorList}`}
+      <div class="action-row"><button type="button" class="btn btn-outline" data-ah-close>← Kembali</button></div>`;
+    const back = body.querySelector("[data-ah-close]");
+    if (back) back.onclick = () => {
+      const overlay = back.closest(".overlay");
+      if (overlay && overlay.__close) overlay.__close(null);
+    };
+  }).catch(() => {
+    body.innerHTML = `<div class="empty">Detail siaran gagal dimuat.</div>`;
+  });
+}
+
+function ahOpenDonationDetail(item, root) {
+  const body = document.createElement("div");
+  body.className = "ah-detail";
+  body.innerHTML = `<div class="empty">Memuat detail donasi…</div>`;
+  modal({
+    title: "Detail Donasi Pendonor",
+    body,
+    wide: true,
+    actions: [{ label: "← Kembali", value: null }],
+  });
+
+  const raw = item.raw || {};
+  const users = root.Users || {};
+  const donor = users[item.donorUid] || {};
+  const hospital = users[raw.hospitalId] || {};
+  const requestId = String(item.requestId || raw.requestId || "");
+  const req = requestId ? ((root.emergency_requests || {})[requestId] || null) : null;
+  const st = String(raw.status || "").toUpperCase();
+  const positive = ["COMPLETED", "BERHASIL", "SELESAI"].includes(st);
+  const failed = ["GAGAL", "NOT_ELIGIBLE", "REJECTED", "DITOLAK"].includes(st);
+  const cancelled = ["CANCELLED", "DIBATALKAN"].includes(st);
+  const running = !positive && !failed && !cancelled;
+
+  ahLoadDonorInspection(item.donorUid).then((inspection) => {
+    const checkin = inspection.checkin && (!requestId || !inspection.checkin.requestId ||
+      String(inspection.checkin.requestId) === requestId) ? inspection.checkin : null;
+    const ck = ahCheckupFor(inspection.results, requestId);
+    const outcome = ahCheckupOutcome(ck);
+
+    const registeredAt = raw.applyTime || raw.timestamp || raw.arrivedAt || 0;
+    const approvedAt = raw.approvedAt || 0;
+    const arrivedAt = raw.arrivedAt || 0;
+    const completedAt = raw.completedAt || (positive ? raw.timestamp : 0);
+    const cancelledAt = raw.cancelledAt || (cancelled ? raw.timestamp : 0);
+    const failedAt = raw.notEligibleAt || (failed ? raw.timestamp : 0);
+    const finalAt = completedAt || cancelledAt || failedAt || (positive || cancelled || failed ? raw.timestamp : 0);
+    const fromHistory = item.kind === "history";
+
+    const approvedDone = !!(approvedAt || checkin || ck || positive ||
+      ["APPROVED", "ARRIVED", "DONATING"].includes(st));
+    // arriveTime pada donorHistory lama juga dipakai sebagai waktu pencatatan,
+    // jadi hanya anggap sebagai kedatangan bila status akhirnya berhasil.
+    const arrivedDone = !!(arrivedAt || checkin || ck || positive || (!fromHistory && raw.arriveTime));
+    const checkedDone = !!(ck || positive || failed);
+
+    const arrivedMeta = arrivedAt ? fmtDateTime(arrivedAt)
+      : checkin ? (checkin.arrivedAt ? fmtDateTime(checkin.arrivedAt) : checkin.arriveTime || "Tercatat")
+      : (positive || !fromHistory) && raw.arriveTime ? `${raw.date ? raw.date + " · " : ""}${raw.arriveTime}`
+      : positive ? "Tercatat saat donasi" : "Belum tercatat";
+
+    const checkMeta = ck
+      ? `${ck.eligible ? "Lolos" : "Tidak lolos"} · ${ck.checkedAtStr || (ck.checkedAt ? fmtDateTime(ck.checkedAt) : "-")}`
+      : positive ? "Lolos (data check-up tidak tersedia)"
+      : failed ? "Tidak lolos check-up"
+      : "Belum dilakukan";
+
+    const finalLabel = positive ? "Donasi Selesai"
+      : cancelled ? "Dibatalkan"
+      : failed ? "Gagal Check-up"
+      : "Status Akhir";
+    const finalMeta = running ? `Status saat ini: ${statusLabel(st || "PENDING")}`
+      : `${finalAt ? fmtDateTime(finalAt) : "Tercatat"}${raw.collectedBags ? ` · ${raw.collectedBags} kantong` : ""}`;
+
+    const steps = [
+      { label: "Terdaftar", done: !!registeredAt || fromHistory, meta: raw.applyTime ? fmtDateTime(raw.applyTime) : fromHistory ? "Tercatat di riwayat" : registeredAt ? fmtDateTime(registeredAt) : "Tercatat" },
+      { label: "Disetujui", done: approvedDone, meta: approvedAt ? fmtDateTime(approvedAt) : approvedDone ? "Tercatat" : "Belum disetujui" },
+      { label: "Tiba di RS", done: arrivedDone, meta: arrivedMeta },
+      { label: "Pemeriksaan / Check-up", done: checkedDone, meta: checkMeta },
+      { label: finalLabel, done: !running, meta: finalMeta },
+    ];
+
+    const reason = raw.cancellationReason || raw.cancelReason || raw.rejectionReason ||
+      (ck && !ck.eligible ? ck.reason : "") || (checkin && checkin.rejectionReason) || "";
+    const suspension = raw.ineligibleDurationText || (checkin && checkin.ineligibleDurationText) || "";
+    const donorAddress = formatFullAddress(donor) || "";
+
+    const relatedBroadcast = req ? `
+      <div class="req-card hist">
+        <div class="req-top">
+          <strong>🏥 ${esc(req.hospitalName || hospital.name || "Rumah Sakit")}</strong>
+          ${hospitalRequestStatusBadge(req)}
+        </div>
+        <div class="req-main">
+          <div class="chip-row">${urgencyBadge(req.urgency)} ${ahBloodPill(req.bloodType || "-")}
+            <span class="bags">${esc(broadcastProgressLabel(req))}</span></div>
+          <small class="muted">Dibuat ${req.timestamp ? esc(fmtDateTime(req.timestamp)) : "-"}${req.completedAt ? ` · Selesai ${esc(fmtDateTime(req.completedAt))}` : ""}${req.cancelledAt ? ` · Dibatalkan ${esc(fmtDateTime(req.cancelledAt))}` : ""}</small>
+          ${req.message ? `<p class="req-msg">📝 ${esc(req.message)}</p>` : ""}
+          ${(req.closeReason || req.cancelReason) ? `<p class="req-msg danger">📝 ${esc(req.closeReason || req.cancelReason)}</p>` : ""}
+        </div>
+      </div>` : `<p class="muted small">${requestId ? "Siaran terkait tidak ditemukan (kemungkinan data lama)." : "Tidak terkait siaran darurat (donasi walk-in atau data lama)."}</p>`;
+
+    body.innerHTML = `
+      <div class="chip-row"><span class="badge ${item.status.cls}">${esc(item.status.label)}</span>
+        <span class="badge badge-low">${esc(item.source)}</span></div>
+      <h4>🩸 ${esc(raw.donorName || donor.name || "Pendonor")} ${ahBloodPill(raw.bloodType || donor.bloodType || "-")}</h4>
+      <p class="muted small">🏥 ${esc(raw.hospitalName || hospital.name || "Rumah Sakit")}</p>
+      ${donorAddress ? `<p class="muted small">📍 Alamat pendonor: ${esc(donorAddress)}</p>` : ""}
+      <p class="muted small">${donor.totalDonation != null ? `🩸 Total donor: <b>${esc(donor.totalDonation)}×</b> · terakhir ${esc(donor.lastDonationDate || raw.lastDonationDate || "-")}` : ""}</p>
+      <div class="stat-row">
+        <div class="stat"><small>Golongan Darah</small><strong>${esc(raw.bloodType || donor.bloodType || "-")}</strong></div>
+        <div class="stat"><small>Status</small><strong>${esc(item.status.label)}</strong></div>
+        <div class="stat"><small>Waktu Tercatat</small><strong>${item.timestamp ? esc(fmtDateTime(item.timestamp)) : "-"}</strong></div>
+      </div>
+      <h4 class="form-sub">🔎 Tahapan Donasi</h4>
+      ${ahTimeline(steps)}
+      ${(reason || suspension) ? `<div class="banner ${failed || cancelled ? "danger" : "warn"} small" style="white-space:pre-line">📝 ${cancelled ? "Alasan pembatalan" : failed ? "Hasil / alasan check-up" : "Catatan"}: ${esc(reason || "-")}${suspension ? `<br>⏳ Penangguhan: ${esc(suspension)}` : ""}</div>` : ""}
+      <h4 class="form-sub">🩺 Tanda Vital Check-up</h4>
+      ${ck ? `${ahVitalsGrid(ck)}${ck.reason ? `<p class="muted small" style="white-space:pre-line">📝 Catatan hasil: ${esc(ck.reason)}</p>` : ""}` : `<p class="muted small">Tidak ada data tanda vital check-up yang tersimpan.</p>`}
+      <p class="muted small">Hasil: <span class="badge ${outcome.cls}">${outcome.label}</span></p>
+      <h4 class="form-sub">📡 Informasi Siaran Terkait</h4>
+      ${relatedBroadcast}
+      <div class="action-row"><button type="button" class="btn btn-outline" data-ah-close>← Kembali</button></div>`;
+    const back = body.querySelector("[data-ah-close]");
+    if (back) back.onclick = () => {
+      const overlay = back.closest(".overlay");
+      if (overlay && overlay.__close) overlay.__close(null);
+    };
+  }).catch(() => {
+    body.innerHTML = `<div class="empty">Detail donasi gagal dimuat.</div>`;
+  });
+}
+
+function ahBroadcastCard(item) {
+  const time = item.timestamp ? fmtDateTime(item.timestamp) : "Waktu tidak tercatat";
+  return `
+    <article class="ah-card ${item.kind === "stock" ? "ah-stock" : ""}" data-detail-broadcast="${esc(item.id)}">
+      <div class="ah-card-head">
+        <div class="ah-card-title">
+          <strong>🏥 ${esc(item.hospital)}</strong>
+          <small class="muted">${item.kind === "stock" ? "📦 Siaran Stok Rutin" : "🚨 Siaran Darurat"} · ${esc(time)}</small>
+        </div>
+        <span class="ah-blood">${esc(item.bloodType)}</span>
+      </div>
+      <div class="ah-card-meta">
+        <span class="badge ${item.status.cls}">${esc(item.status.label)}</span>
+        ${item.kind === "emergency" ? urgencyBadge(item.urgency) : `<span class="badge badge-info">📦 Stok Rutin</span>`}
+        <span class="ah-strong">${esc(item.bags)}</span>
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn btn-sm btn-outline" data-detail-broadcast="${esc(item.id)}">🔍 Lihat Detail</button>
+      </div>
+    </article>`;
+}
+
+function ahDonationCard(item) {
+  const time = item.timestamp ? fmtDateTime(item.timestamp) : "Waktu tidak tercatat";
+  return `
+    <article class="ah-card" data-detail-donation="${esc(item.id)}">
+      <div class="ah-card-head">
+        <div class="ah-card-title">
+          <strong>🩸 ${esc(item.donor)}</strong>
+          <small class="muted">🏥 ${esc(item.hospital)} · ${esc(time)}</small>
+        </div>
+        <span class="ah-blood">${esc(item.bloodType)}</span>
+      </div>
+      <div class="ah-card-meta">
+        <span class="badge ${item.status.cls}">${esc(item.status.label)}</span>
+        <span class="badge badge-low">${esc(item.source)}</span>
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn btn-sm btn-outline" data-detail-donation="${esc(item.id)}">🔍 Lihat Detail</button>
+      </div>
+    </article>`;
+}
+
+const AH_TABS = {
+  broadcast: {
+    statuses: [
+      { key: "AKTIF", label: "Aktif" },
+      { key: "SELESAI", label: "Selesai / Terpenuhi" },
+      { key: "DIBATALKAN", label: "Dibatalkan" },
+      { key: "STOK", label: "Stok Rutin Aktif" },
+    ],
+  },
+  donasi: {
+    statuses: [
+      { key: "BERJALAN", label: "Berjalan" },
+      { key: "SELESAI", label: "Selesai" },
+      { key: "DIBATALKAN", label: "Dibatalkan" },
+      { key: "GAGAL", label: "Gagal Check-up" },
+    ],
+  },
+};
+
+registerRoute("admin/history", (view, params, query) => {
+  const page = renderShell(view);
+  const requestedTab = String((query && query.tab) || "broadcast").toLowerCase();
+  let tab = requestedTab === "donasi" ? "donasi" : "broadcast";
+  let searchTerm = "";
+  let statusFilter = "";
+  let broadcasts = [];
+  let donations = [];
+  let latestRoot = null;
+
+  page.innerHTML = `
+    <div class="section-head">
+      <div>
+        <h3>📚 Riwayat Broadcast &amp; Donasi</h3>
+        <small class="muted">Seluruh siaran rumah sakit dan riwayat donasi pendonor di platform.</small>
+      </div>
+      ${backButtonHTML("#/profile")}
+    </div>
+    <div class="ah-toolbar">
+      <div class="chip-row filter-row ah-tabs" id="ah-tabs" role="tablist">
+        <button type="button" class="chip" data-tab="broadcast" role="tab">🏥 Broadcast</button>
+        <button type="button" class="chip" data-tab="donasi" role="tab">🩸 Donasi</button>
+      </div>
+      <div class="ah-filters">
+        <input class="input" id="ah-search" type="search" placeholder="Cari nama rumah sakit / pendonor…" autocomplete="off">
+        <select class="input" id="ah-status" aria-label="Filter status"></select>
+      </div>
+    </div>
+    <p class="ah-count muted small" id="ah-count">Memuat data…</p>
+    <section id="ah-broadcast" class="feed" role="tabpanel" aria-label="Riwayat broadcast"></section>
+    <section id="ah-donasi" class="feed" role="tabpanel" aria-label="Riwayat donasi"></section>`;
+
+  const searchInput = page.querySelector("#ah-search");
+  const statusSelect = page.querySelector("#ah-status");
+  const tabsHost = page.querySelector("#ah-tabs");
+  const countEl = page.querySelector("#ah-count");
+  const broadcastHost = page.querySelector("#ah-broadcast");
+  const donationHost = page.querySelector("#ah-donasi");
+
+  function syncStatusOptions() {
+    if (!AH_TABS[tab].statuses.some(s => s.key === statusFilter)) statusFilter = "";
+    statusSelect.innerHTML = `<option value="">Semua status</option>` +
+      AH_TABS[tab].statuses.map(s => `<option value="${s.key}">${esc(s.label)}</option>`).join("");
+    statusSelect.value = statusFilter;
+  }
+
+  function render() {
+    const isBroadcast = tab === "broadcast";
+    broadcastHost.hidden = !isBroadcast;
+    donationHost.hidden = isBroadcast;
+    tabsHost.querySelectorAll("[data-tab]").forEach(btn => {
+      const active = btn.dataset.tab === tab;
+      btn.classList.toggle("chip-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+
+    const source = isBroadcast ? broadcasts : donations;
+    const q = searchTerm.trim().toLowerCase();
+    const rows = source.filter(it => {
+      if (statusFilter && it.status.key !== statusFilter) return false;
+      if (!q) return true;
+      return [it.hospital, it.donor, it.bloodType]
+        .some(v => String(v || "").toLowerCase().includes(q));
+    });
+
+    countEl.textContent = `${rows.length} dari ${source.length} catatan ditampilkan`;
+    const host = isBroadcast ? broadcastHost : donationHost;
+    host.innerHTML = rows.length
+      ? rows.map(isBroadcast ? ahBroadcastCard : ahDonationCard).join("")
+      : `<div class="empty">${(searchTerm || statusFilter)
+          ? "Tidak ada catatan yang cocok dengan filter."
+          : (isBroadcast ? "Belum ada riwayat broadcast." : "Belum ada riwayat donasi.")}</div>`;
+  }
+
+  tabsHost.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (!btn) return;
+    const next = btn.dataset.tab === "donasi" ? "donasi" : "broadcast";
+    if (next === tab) return;
+    tab = next;
+    statusFilter = "";
+    syncStatusOptions();
+    render();
+  });
+  searchInput.addEventListener("input", () => { searchTerm = searchInput.value; render(); });
+  statusSelect.addEventListener("change", () => { statusFilter = statusSelect.value; render(); });
+
+  // Detail dibuka sebagai modal read-only sehingga tab, pencarian, dan filter
+  // tetap utuh saat modal ditutup atau tombol "← Kembali" ditekan.
+  function openHistoryDetail(e) {
+    if (document.querySelector(".overlay")) return;
+    const b = e.target.closest("[data-detail-broadcast]");
+    if (b) {
+      const item = broadcasts.find(x => x.id === b.dataset.detailBroadcast);
+      if (item) ahOpenBroadcastDetail(item, latestRoot || {});
+      return;
+    }
+    const d = e.target.closest("[data-detail-donation]");
+    if (d) {
+      const item = donations.find(x => x.id === d.dataset.detailDonation);
+      if (item) ahOpenDonationDetail(item, latestRoot || {});
+    }
+  }
+  broadcastHost.addEventListener("click", openHistoryDetail);
+  donationHost.addEventListener("click", openHistoryDetail);
+
+  syncStatusOptions();
+  broadcastHost.innerHTML = `<div class="empty">Memuat riwayat broadcast…</div>`;
+  donationHost.innerHTML = `<div class="empty">Memuat riwayat donasi…</div>`;
+  donationHost.hidden = true;
+
+  onNodes([
+    { key: ["Users"], path: "Users" },
+    { key: ["emergency_requests"], path: "emergency_requests" },
+    { key: ["normal_broadcasts"], path: "normal_broadcasts" },
+    { key: ["donorHistory"], path: "donorHistory" },
+    { key: ["applicants"], path: "applicants" },
+  ], (root) => {
+    latestRoot = root;
+    const users = root.Users || {};
+    broadcasts = ahBuildBroadcasts(root, users);
+    donations = ahBuildDonations(root, users);
+    render();
+  }, () => {
+    countEl.textContent = "Gagal memuat data riwayat. Periksa izin akses admin.";
+    broadcastHost.innerHTML = `<div class="empty">Data riwayat tidak dapat dimuat.</div>`;
+    donationHost.innerHTML = `<div class="empty">Data riwayat tidak dapat dimuat.</div>`;
+  });
+});
+
 // ---------------------------------------------------------------- PETA ADMIN + RADAR SCAN
 // Catatan: alur scan QR pendonor adalah milik operasional rumah sakit
 // (#/hospital/scan), jadi Peta Admin fokus pada radar RS & pendonor sekitar.
