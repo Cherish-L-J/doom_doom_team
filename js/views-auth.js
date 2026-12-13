@@ -138,6 +138,71 @@ function registrationNavHTML(backHref, cancelHref, cancelLabel = "Batalkan") {
     </div>`;
 }
 
+// ---------------------------------------------------------------- Komponen provinsi
+// Markup input provinsi yang sama dengan Step 2 (teks + datalist, bukan select).
+// Sengaja didefinisikan lokal agar halaman registrasi tetap bisa dirender
+// meskipun versi helpers.js yang termuat belum menyediakan helper ini.
+function provinceAutocompleteHTML(id, value = "", opts = {}) {
+  const required = opts.required === false ? "" : " required";
+  const placeholder = opts.placeholder || "contoh: Jawa Barat";
+  return `<input class="input province-input" id="${esc(id)}" list="dl-provinces" value="${esc(value)}" placeholder="${esc(placeholder)}"${required}>`;
+}
+
+// Alias tambahan yang belum tentu ada di helpers.js versi lama.
+const PROVINCE_LOCAL_ALIASES = { dkj: "DKI Jakarta", dki: "DKI Jakarta" };
+
+// Cocokkan nama provinsi dengan nama baku atau singkatan/alias (mis. "DKJ",
+// "Jabar"). Dipakai sebagai fallback bila helper pencarian bersama belum ada.
+function provinceMatchesQuery(name, query) {
+  const norm = v => String(v == null ? "" : v)
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  const q = norm(query).replace(/\s+/g, "");
+  if (!q) return true;
+  const key = norm(name).replace(/\s+/g, "");
+  if (key.includes(q)) return true;
+  const base = (typeof PROVINCE_ALIASES === "object" && PROVINCE_ALIASES) ? PROVINCE_ALIASES : {};
+  const merged = Object.assign({}, base, PROVINCE_LOCAL_ALIASES);
+  const aliases = Object.keys(merged).filter(a => merged[a] === name).map(norm);
+  return aliases.some(a => a.replace(/\s+/g, "").includes(q));
+}
+
+// Kanonikalisasi nama provinsi. Memakai helper bersama bila ada, lalu
+// menambahkan alias "DKJ" yang belum tentu ada di versi helpers.js lama.
+function canonicalProvinceValue(value) {
+  let canonical = typeof canonicalProvince === "function" ? canonicalProvince(value) : "";
+  if (!canonical) {
+    const compact = String(value == null ? "" : value).toLowerCase().replace(/[^a-z0-9]+/g, "");
+    if (compact === "dkj") canonical = "DKI Jakarta";
+  }
+  return canonical;
+}
+
+// Pasang autocomplete provinsi. Bila helper bersama tersedia, gunakan helper
+// Step 2 tersebut; jika tidak, pakai filter lokal + kanonikalisasi saat blur.
+function bindProvinceAutocomplete(input) {
+  if (!input) return;
+  if (typeof bindProvinceInput === "function") {
+    bindProvinceInput(input);
+    return;
+  }
+  const refresh = () => {
+    if (typeof setDatalistOptions !== "function" || typeof ID_PROVINCES === "undefined") return;
+    // Kueri kosong menampilkan semua provinsi; tanpa kecocokan, kosongkan
+    // agar pengguna tidak disesatkan oleh saran yang tidak relevan.
+    setDatalistOptions("dl-provinces", ID_PROVINCES.filter(p => provinceMatchesQuery(p, input.value)));
+  };
+  const canonicalize = () => {
+    const canonical = canonicalProvinceValue(input.value);
+    if (canonical && input.value.trim() !== canonical) input.value = canonical;
+  };
+  input.addEventListener("focus", refresh);
+  input.addEventListener("input", refresh);
+  input.addEventListener("change", canonicalize);
+  input.addEventListener("blur", canonicalize);
+  refresh();
+}
+
 // ---------------------------------------------------------------- Registrasi PENDONOR
 function renderDonorRegister(view, stepStr) {
   const step = Math.min(3, Math.max(1, parseInt(stepStr || "1", 10)));
@@ -180,11 +245,8 @@ function renderDonorStep1(body) {
       <label class="field"><span>Golongan Darah</span>
         <select class="input" id="d-blood" required>${BLOOD_TYPES.map(b => `<option>${b}</option>`).join("")}</select></label>
       <label class="field"><span>Tempat Lahir (Provinsi)</span>
-        <select class="input" id="d-birthplace" required>
-          <option value="">— Pilih provinsi —</option>
-          ${provinceOptionsHTML(App.profile && App.profile.birthPlace)}
-        </select>
-        <small class="hint">Pilih provinsi resmi Indonesia. Data tersimpan baku, mis. DKI Jakarta (bukan hanya "Jakarta").</small></label>
+        ${provinceAutocompleteHTML("d-birthplace", canonicalProvinceValue(App.profile && App.profile.birthPlace), { placeholder: "contoh: DKI Jakarta" })}
+        <small class="hint">Ketik atau pilih provinsi resmi Indonesia — singkatan seperti DKJ atau Jabar otomatis dipetakan. Data tersimpan baku, mis. DKI Jakarta (bukan hanya "Jakarta").</small></label>
       <label class="field"><span>Tanggal Lahir</span>
         <input class="input" id="d-birthdate" type="date" value="${defaultBirthDate}" max="${maxBirthDate}" min="1900-01-01" required>
         <small class="hint">Pendonor minimal berusia 18 tahun. Ketuk di mana saja pada kolom untuk membuka kalender.</small></label>
@@ -202,6 +264,8 @@ function renderDonorStep1(body) {
   bindCountryCodeControls(body);
   bindCleanInput(body.querySelector("#d-name"), cleanDisplayName);
   bindCleanInput(body.querySelector("#d-phone"), sanitizePhoneTyping);
+  bindCleanInput(body.querySelector("#d-birthplace"), cleanRegionName);
+  bindProvinceAutocomplete(body.querySelector("#d-birthplace"));
   bindDatePicker(body.querySelector("#d-birthdate"));
 
   body.querySelector("#f1").onsubmit = async (e) => {
@@ -217,7 +281,7 @@ function renderDonorStep1(body) {
     const birthDateInput = body.querySelector("#d-birthdate").value;
     if (!birthDateInput) return toast("Tanggal lahir wajib diisi", "error");
     if (birthDateInput > maxBirthDate) return toast("Pendonor minimal berusia 18 tahun", "error");
-    const birthPlace = canonicalProvince(g("#d-birthplace"));
+    const birthPlace = canonicalProvinceValue(g("#d-birthplace"));
     if (!birthPlace) return toast("Tempat lahir harus berupa provinsi resmi Indonesia (pilih dari daftar).", "error");
     try {
       if (await isPhoneTaken(phone)) return toast("Nomor telepon sudah terdaftar", "error");
@@ -256,7 +320,7 @@ function renderDonorStep2(body) {
     <form id="f2" class="form">
       <div class="grid2">
         <label class="field"><span>Provinsi</span>
-          <input class="input" id="a-province" list="dl-provinces" value="${v("addressProvince")}" placeholder="contoh: Jawa Barat" required></label>
+          ${provinceAutocompleteHTML("a-province", d.addressProvince != null ? d.addressProvince : (p.addressProvince || ""))}</label>
         <label class="field"><span>Kota / Kabupaten</span>
           <input class="input" id="a-city" list="dl-reg-cities" value="${cityVal}" placeholder="contoh: Bandung" required></label>
         <label class="field"><span>Kecamatan</span>
@@ -283,6 +347,7 @@ function renderDonorStep2(body) {
   ["#a-province", "#a-city", "#a-district", "#a-village"].forEach(sel => {
     bindCleanInput(body.querySelector(sel), cleanRegionName);
   });
+  bindProvinceAutocomplete(body.querySelector("#a-province"));
   bindRegionCascade(body);
   const donorAddrFields = {
     addressProvince: "#a-province", addressCity: "#a-city", addressDistrict: "#a-district",
@@ -305,15 +370,17 @@ function renderDonorStep2(body) {
     const g = id => body.querySelector(id).value.trim();
     const file = body.querySelector("#a-ktp").files[0];
     if (!file) return toast("Foto KTP wajib diunggah", "error");
+    const province = canonicalProvinceValue(g("#a-province"));
+    if (!province) return toast("Provinsi harus berupa nama provinsi resmi Indonesia.", "error");
     const regionError = validateRegionSelection({
-      province: g("#a-province"), city: g("#a-city"),
+      province, city: g("#a-city"),
       district: g("#a-district"), village: g("#a-village"),
     });
     if (regionError) return toast(regionError, "error");
     try {
       const ktpB64 = await fileToScaledBase64(file);
       const updates = {
-        addressProvince: cleanRegionName(g("#a-province")),
+        addressProvince: province,
         addressCity: cleanRegionName(g("#a-city")),
         addressDistrict: cleanRegionName(g("#a-district")),
         addressVillage: cleanRegionName(g("#a-village")),
@@ -473,7 +540,7 @@ function renderHospStep2(body) {
     <form id="h2" class="form">
       <div class="grid2">
         <label class="field"><span>Provinsi</span>
-          <input class="input" id="a-province" list="dl-provinces" value="${v("addressProvince")}" placeholder="contoh: Jawa Barat" required></label>
+          ${provinceAutocompleteHTML("a-province", d.addressProvince != null ? d.addressProvince : (p.addressProvince || ""))}</label>
         <label class="field"><span>Kota / Kabupaten</span>
           <input class="input" id="a-city" list="dl-reg-cities" value="${cityVal}" placeholder="contoh: Bandung" required></label>
         <label class="field"><span>Kecamatan</span>
@@ -495,6 +562,7 @@ function renderHospStep2(body) {
   ["#a-province", "#a-city", "#a-district", "#a-village"].forEach(sel => {
     bindCleanInput(body.querySelector(sel), cleanRegionName);
   });
+  bindProvinceAutocomplete(body.querySelector("#a-province"));
   bindRegionCascade(body);
   const hospAddrFields = {
     addressProvince: "#a-province", addressCity: "#a-city", addressDistrict: "#a-district",
@@ -510,14 +578,16 @@ function renderHospStep2(body) {
   body.querySelector("#h2").onsubmit = async (e) => {
     e.preventDefault();
     const g = id => body.querySelector(id).value.trim();
+    const province = canonicalProvinceValue(g("#a-province"));
+    if (!province) return toast("Provinsi harus berupa nama provinsi resmi Indonesia.", "error");
     const regionError = validateRegionSelection({
-      province: g("#a-province"), city: g("#a-city"),
+      province, city: g("#a-city"),
       district: g("#a-district"), village: g("#a-village"),
     });
     if (regionError) return toast(regionError, "error");
     try {
       const updates = {
-        addressProvince: cleanRegionName(g("#a-province")),
+        addressProvince: province,
         addressCity: cleanRegionName(g("#a-city")),
         addressDistrict: cleanRegionName(g("#a-district")),
         addressVillage: cleanRegionName(g("#a-village")),

@@ -476,6 +476,87 @@ function normalizeBirthPlace(value) {
   return canonicalProvince(clean) || clean;
 }
 
+// Pencarian provinsi untuk input autocomplete: cocokkan nama baku, alias
+// (mis. "Jabar" → Jawa Barat), atau singkatan (mis. "DKJ" → DKI Jakarta).
+function provinceSearchText(value) {
+  return String(value == null ? "" : value)
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function provinceIsSubsequence(needle, haystack) {
+  if (!needle) return false;
+  let i = 0;
+  for (const ch of haystack) {
+    if (ch === needle[i]) i++;
+    if (i === needle.length) return true;
+  }
+  return false;
+}
+function provinceSuggestions(query) {
+  const q = provinceSearchText(query);
+  if (!q) return ID_PROVINCES.slice();
+  const compactQ = q.replace(/\s+/g, "");
+  const scored = [];
+  ID_PROVINCES.forEach(name => {
+    const key = provinceSearchText(name);
+    const compact = key.replace(/\s+/g, "");
+    const aliases = Object.keys(PROVINCE_ALIASES)
+      .filter(alias => PROVINCE_ALIASES[alias] === name)
+      .map(provinceSearchText);
+    let score = 0;
+    if (key === q) score = 100;
+    else if (aliases.includes(q)) score = 95;
+    else if (key.startsWith(q)) score = 80;
+    else if (compact.startsWith(compactQ)) score = 75;
+    else if (aliases.some(alias => alias.startsWith(q))) score = 65;
+    else if (key.includes(q)) score = 55;
+    else if (aliases.some(alias => alias.includes(q))) score = 45;
+    else if (provinceIsSubsequence(compactQ, compact)) score = 30;
+    if (score) scored.push({ name, score });
+  });
+  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, "id"));
+  return scored.map(item => item.name);
+}
+
+// Opsi datalist untuk query tertentu. Bila teks yang diketik adalah alias
+// (mis. "Jabar"/"DKJ"), tambahkan opsi alias agar browser tetap menampilkan
+// saran; labelnya memakai nama provinsi baku.
+function provinceDatalistOptions(query) {
+  const q = provinceSearchText(query);
+  if (!q) return ID_PROVINCES.map(name => ({ value: name, label: name }));
+  const compactQ = q.replace(/\s+/g, "");
+  const out = [];
+  provinceSuggestions(query).forEach(name => {
+    const key = provinceSearchText(name);
+    const compact = key.replace(/\s+/g, "");
+    if (key.includes(q) || compact.includes(compactQ)) {
+      out.push({ value: name, label: name });
+      return;
+    }
+    const aliases = Object.keys(PROVINCE_ALIASES).filter(alias => {
+      if (PROVINCE_ALIASES[alias] !== name) return false;
+      const a = provinceSearchText(alias);
+      return a.includes(q) || a.replace(/\s+/g, "").includes(compactQ);
+    });
+    if (!aliases.length) {
+      out.push({ value: name, label: name });
+      return;
+    }
+    aliases.sort((a, b) => {
+      const rank = value => {
+        const text = provinceSearchText(value);
+        return text === q ? 0 : text.startsWith(q) ? 1 : 2;
+      };
+      return rank(a) - rank(b) || a.length - b.length;
+    });
+    out.push({ value: aliases[0], label: name });
+  });
+  return out;
+}
+
 // "HH:MM" → menit sejak tengah malam. Mengembalikan null untuk format tidak valid.
 function timeToMinutes(value) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
@@ -774,6 +855,7 @@ const PROVINCE_ALIASES = {
   "kepulauan bangka belitung": "Kepulauan Bangka Belitung",
   "jakarta": "DKI Jakarta",
   "dki": "DKI Jakarta",
+  "dkj": "DKI Jakarta",
   "dki jakarta": "DKI Jakarta",
   "jakarta raya": "DKI Jakarta",
   "jakarta pusat": "DKI Jakarta",
@@ -911,12 +993,55 @@ const PROVINCE_ALIASES = {
 };
 const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semarang","Solo","Magelang","Yogyakarta","Surabaya","Malang","Sidoarjo","Gresik","Kediri","Serang","Tangerang","Tangerang Selatan","Cilegon","Denpasar","Mataram","Kupang","Pontianak","Palangka Raya","Banjarmasin","Samarinda","Balikpapan","Tarakan","Makassar","Parepare","Palu","Manado","Gorontalo","Mamuju","Kendari","Ambon","Ternate","Jayapura","Sorong","Banda Aceh","Medan","Padang","Pekanbaru","Batam","Tanjung Pinang","Jambi","Palembang","Lubuklinggau","Bengkulu","Bandar Lampung","Metro","Pangkalpinang","Cirebon","Sukabumi","Tasikmalaya","Purwokerto","Cilacap","Klaten","Salatiga","Madiun","Jember","Probolinggo","Batang","Tegal"];
 
-/** Opsi <select> provinsi baku (tempat lahir). */
-function provinceOptionsHTML(selected = "") {
-  const current = canonicalProvince(selected) || "";
-  return ID_PROVINCES.map(p =>
-    `<option value="${esc(p)}"${p === current ? " selected" : ""}>${esc(p)}</option>`
-  ).join("");
+/** Input provinsi yang dapat diketik/difilter (dipakai di semua form alamat). */
+function provinceInputHTML(id, value = "", opts = {}) {
+  const required = opts.required === false ? "" : " required";
+  const listId = opts.listId || "dl-provinces";
+  const placeholder = opts.placeholder || "contoh: Jawa Barat";
+  return `<input class="input province-input" id="${esc(id)}" list="${esc(listId)}" value="${esc(value)}" placeholder="${esc(placeholder)}"${required}>`;
+}
+
+/**
+ * Aktifkan pencarian provinsi pada input + datalist. Saat pengguna mengetik,
+ * opsi datalist dipersempit lewat alias/ singkatan (mis. "Jabar", "DKJ"),
+ * lalu nilai alias diubah ke nama provinsi baku saat blur/submit.
+ */
+function bindProvinceInput(input) {
+  if (!input) return;
+  const listId = input.getAttribute("list") || "dl-provinces";
+  let resetTimer = null;
+
+  const syncOptions = () => {
+    // Saat input kosong tampilkan semua; saat tidak ada yang cocok, kosongkan
+    // agar pengguna tidak disesatkan oleh saran yang tidak relevan.
+    setDatalistOptions(listId, provinceDatalistOptions(input.value));
+  };
+  const canonicalize = () => {
+    const canonical = canonicalProvince(input.value);
+    if (!canonical || input.value.trim() === canonical) return;
+    input.value = canonical;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  input.addEventListener("input", syncOptions);
+  input.addEventListener("focus", syncOptions);
+  input.addEventListener("change", canonicalize);
+  input.addEventListener("blur", () => {
+    canonicalize();
+    // Kembalikan daftar penuh setelah dropdown tertutup agar input provinsi
+    // lain di halaman yang sama tidak tertinggal dengan subset hasil filter.
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      if (document.activeElement !== input) setDatalistOptions(listId, provinceDatalistOptions(""));
+    }, 0);
+  });
+
+  // Nilai awal dari profil/draf mungkin masih berupa alias; rapikan langsung
+  // agar kolom menampilkan nama provinsi baku saat halaman dibuka.
+  const initial = canonicalProvince(input.value);
+  if (initial && input.value.trim() !== initial) input.value = initial;
+  syncOptions();
 }
 
 // Kode negara yang umum dipakai. Nilai disimpan apa adanya (mis. "+62") agar
@@ -1152,7 +1277,13 @@ function findRegionKey(obj, value) {
 function setDatalistOptions(id, values) {
   const dl = document.getElementById(id);
   if (!dl) return;
-  dl.innerHTML = (values || []).map(v => `<option value="${esc(v)}"></option>`).join("");
+  dl.innerHTML = (values || []).map(v => {
+    if (v && typeof v === "object") {
+      const label = v.label && v.label !== v.value ? ` label="${esc(v.label)}"` : "";
+      return `<option value="${esc(v.value)}"${label}></option>`;
+    }
+    return `<option value="${esc(v)}"></option>`;
+  }).join("");
 }
 
 /**
@@ -1236,7 +1367,9 @@ function validateRegionSelection(values) {
   const data = window.ID_REGION_DATA;
   if (!data || !Object.keys(data).length) return "";
   const v = values || {};
-  const p = findRegionKey(data, v.province);
+  // Terima alias/singkatan provinsi (mis. "Jabar") selama hasilnya nama baku.
+  const provinceValue = canonicalProvince(v.province) || v.province;
+  const p = findRegionKey(data, provinceValue);
   if (!p) return "Provinsi belum dipilih dari daftar wilayah.";
   const c = findRegionKey(data[p], v.city);
   if (!c) return "Kabupaten/Kota tidak sesuai dengan provinsi yang dipilih.";
