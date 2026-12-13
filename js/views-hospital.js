@@ -895,6 +895,7 @@ registerRoute("hospital/create", (view) => {
       stockVal: base.val,
       min: base.min,
       max: base.max,
+      zone: base.zone,
       sufficient: base.sufficient,
       need,
       activeSameBlood,
@@ -1044,8 +1045,12 @@ registerRoute("hospital/create", (view) => {
         urgency: selectedUrgency, urgencyLabel: u.label, isEmergency: u.isEmergency, urgencyLevel: u.level,
         donorOnWayCount: 0,
         stockSnapshot: {
-          bags: c.stockVal, min: c.min, max: c.max, zone: c.zone,
-          needsDonor: c.need, capturedAt: now,
+          bags: c.stockVal != null ? c.stockVal : 0,
+          min: c.min != null ? c.min : 0,
+          max: c.max != null ? c.max : 0,
+          zone: c.zone || "unknown",
+          needsDonor: c.need === true,
+          capturedAt: now,
         },
       });
       await db.ref("broadcast_notifications/" + reqId).set({
