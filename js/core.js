@@ -25,8 +25,7 @@ const App = {
   route: null,         // { name, params, query }
   cleanup: [],         // fungsi cleanup listener rute aktif
   qrStop: null,        // fungsi stop scanner QR yang sedang aktif
-  isGuest: false,      // true bila sesi Mode Tamu aktif (tidak menyentuh Firebase)
-  guestRole: null,     // "DONOR" | "HOSPITAL" | "ADMIN" saat tamu
+  isGuest: false,      // true bila sesi Mode Tamu read-only aktif (tidak menyentuh Firebase)
 };
 // Ekspos state inti untuk debugging & integrasi Mode Tamu (bukan data sensitif).
 window.App = App;
@@ -96,6 +95,15 @@ function navigate(hash, replace = false) {
   else location.hash = hash;
 }
 
+// Keluar dari sesi tamu sebelum membuka login/daftar. Tanpa ini, guard rute
+// tamu akan mengembalikan pengguna ke feed sebelum form auth sempat tampil.
+function gotoAuthentication(hash) {
+  if (window.GuestMode && GuestMode.isActive()) {
+    GuestMode.stop({ skipNavigate: true, silent: true });
+  }
+  navigate(hash);
+}
+
 const ROUTES = {};
 function registerRoute(name, fn) { ROUTES[name] = fn; }
 
@@ -141,6 +149,12 @@ function runRoute() {
     navigate("#/login", true);
     return;
   }
+  // Tamu hanya boleh berada di feed/siaran publik. Semua rute transaksional
+  // (donor, RS, admin, chat, peta, profil) diarahkan kembali ke feed.
+  if (App.isGuest && name !== "broadcast") {
+    navigate("#/broadcast", true);
+    return;
+  }
   if (App.user && (name === "login" || (name === "register" && parsed.parts.length < 2))) {
     navigate(defaultRouteForRole(App.profile && App.profile.role), true);
     return;
@@ -159,6 +173,7 @@ function runRoute() {
 }
 
 function defaultRouteForRole(role) {
+  if (role === "GUEST") return "#/broadcast";
   if (role === "ADMIN") return "#/admin";
   if (role === "HOSPITAL") return "#/hospital";
   return "#/home";
@@ -264,7 +279,7 @@ function renderShell(view, opts) {
       <div class="topbar-inner">
         <a class="brand" href="${defaultRouteForRole(role)}"><span class="brand-drop">🩸</span> Donor Darah <small>&amp; Obat Langka</small></a>
         <div class="topbar-right">
-          ${App.isGuest ? `<span class="chip chip-warn guest-chip" title="Anda menjelajahi aplikasi dengan data simulasi lokal">🧪 Mode Tamu</span>` : ""}
+          ${App.isGuest ? `<span class="chip chip-warn guest-chip" title="Anda menjelajahi siaran publik dalam mode read-only">👁️ Mode Tamu</span>` : ""}
           <span class="chip">${roleLabel(role)}</span>
           ${App.isGuest ? `<button type="button" class="btn btn-sm btn-outline guest-exit" id="guest-exit" title="Keluar dari Mode Tamu">Keluar / Daftar</button>` : ""}
           <a href="#/profile" class="avatar" title="${esc(name)}">${esc(initials(name))}</a>
@@ -286,7 +301,7 @@ function renderShell(view, opts) {
       exitBtn.onclick = async () => {
         const ok = await confirmDialog(
           "Keluar dari Mode Tamu?",
-          "Sesi simulasi akan dihapus dan Anda kembali ke halaman login untuk masuk atau mendaftar akun.",
+          "Sesi tamu akan dihapus dan Anda kembali ke halaman login untuk masuk atau mendaftar akun.",
           "Ya, Keluar"
         );
         if (!ok) return;
@@ -523,8 +538,8 @@ function promptGuestLogin(featureLabel = "fitur ini") {
       <div class="banner info small">🔒 Data dan peran terproteksi tidak ditampilkan di mode tamu.</div>`,
     actions: [
       { label: "Nanti", value: null },
-      { label: "Daftar", onClick: (close) => { close(); navigate("#/register"); } },
-      { label: "Masuk", primary: true, onClick: (close) => { close(); navigate("#/login"); } },
+      { label: "Daftar", onClick: (close) => { close(); gotoAuthentication("#/register"); } },
+      { label: "Masuk", primary: true, onClick: (close) => { close(); gotoAuthentication("#/login"); } },
     ],
   });
 }

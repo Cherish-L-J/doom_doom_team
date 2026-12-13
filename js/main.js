@@ -43,7 +43,6 @@ auth.onAuthStateChanged((user) => {
       GuestMode.clearSessionOnly();
     }
     App.isGuest = false;
-    App.guestRole = null;
     // User sudah login — muat profil dulu baru render halaman.
     // bindProfile akan memanggil runRoute() setelah profil siap dari Firebase.
     App.user = user;
