@@ -209,8 +209,11 @@ function renderDonorStep1(body) {
       <label class="field"><span>Golongan Darah</span>
         <select class="input" id="d-blood" required>${BLOOD_TYPES.map(b => `<option>${b}</option>`).join("")}</select></label>
       <label class="field"><span>Tempat Lahir (Provinsi)</span>
-        <input class="input" id="d-birthplace" list="dl-provinces" placeholder="Contoh: DKI Jakarta / Jawa Barat" autocomplete="address-level1" required>
-        <small class="hint">Ketik atau pilih provinsi. Singkatan seperti Jabar/Jogja otomatis dirapikan.</small></label>
+        <select class="input" id="d-birthplace" required>
+          <option value="">— Pilih provinsi —</option>
+          ${provinceOptionsHTML(App.profile && App.profile.birthPlace)}
+        </select>
+        <small class="hint">Pilih provinsi resmi Indonesia. Data tersimpan baku, mis. DKI Jakarta (bukan hanya "Jakarta").</small></label>
       <label class="field"><span>Tanggal Lahir</span>
         <input class="input" id="d-birthdate" type="date" value="${defaultBirthDate}" max="${maxBirthDate}" min="1900-01-01" required>
         <small class="hint">Pendonor minimal berusia 18 tahun. Ketuk di mana saja pada kolom untuk membuka kalender.</small></label>
@@ -228,15 +231,6 @@ function renderDonorStep1(body) {
   bindCountryCodeControls(body);
   bindCleanInput(body.querySelector("#d-name"), cleanDisplayName);
   bindCleanInput(body.querySelector("#d-phone"), sanitizePhoneTyping);
-  const birthPlaceInput = body.querySelector("#d-birthplace");
-  const syncBirthPlace = () => {
-    const raw = birthPlaceInput.value;
-    const canonical = canonicalProvince(raw);
-    if (canonical) birthPlaceInput.value = canonical;
-    else birthPlaceInput.value = normalizeBirthPlace(raw);
-  };
-  birthPlaceInput.addEventListener("blur", syncBirthPlace);
-  birthPlaceInput.addEventListener("change", syncBirthPlace);
   bindDatePicker(body.querySelector("#d-birthdate"));
 
   body.querySelector("#f1").onsubmit = async (e) => {

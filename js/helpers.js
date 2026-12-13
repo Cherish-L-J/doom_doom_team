@@ -457,6 +457,10 @@ function provinceKey(value) {
   return cleanRegionName(value)
     .toLowerCase()
     .replace(/[.\-]/g, " ")
+    // Buang awalan administratif agar "Kota Bandung", "Kab. Bogor", dan
+    // "Provinsi Jawa Barat" tetap dapat dipetakan ke provinsi baku.
+    .replace(/^(provinsi|propinsi)\s+/i, "")
+    .replace(/^(kota administrasi|kabupaten administrasi|kota|kabupaten|kab)\s+/i, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -833,8 +837,87 @@ const PROVINCE_ALIASES = {
   "pbarat daya": "Papua Barat Daya",
   "papua barat daya": "Papua Barat Daya",
   "southwest papua": "Papua Barat Daya",
+  "daerah khusus ibukota jakarta": "DKI Jakarta",
+  "daerah khusus ibu kota jakarta": "DKI Jakarta",
+  "daerah istimewa yogyakarta": "DI Yogyakarta",
+  "sumatra utara": "Sumatera Utara",
+  "sumatra barat": "Sumatera Barat",
+  "sumatra selatan": "Sumatera Selatan",
+  // Nama kota/kabupaten besar → provinsi baku. Memudahkan pendonor yang
+  // mengetik kota kelahiran (mis. "Bandung") dan tetap tersimpan konsisten.
+  "bandung": "Jawa Barat",
+  "bekasi": "Jawa Barat",
+  "bogor": "Jawa Barat",
+  "depok": "Jawa Barat",
+  "cimahi": "Jawa Barat",
+  "cirebon": "Jawa Barat",
+  "sukabumi": "Jawa Barat",
+  "tasikmalaya": "Jawa Barat",
+  "semarang": "Jawa Tengah",
+  "solo": "Jawa Tengah",
+  "surakarta": "Jawa Tengah",
+  "magelang": "Jawa Tengah",
+  "purwokerto": "Jawa Tengah",
+  "cilacap": "Jawa Tengah",
+  "klaten": "Jawa Tengah",
+  "salatiga": "Jawa Tengah",
+  "batang": "Jawa Tengah",
+  "tegal": "Jawa Tengah",
+  "surabaya": "Jawa Timur",
+  "malang": "Jawa Timur",
+  "sidoarjo": "Jawa Timur",
+  "gresik": "Jawa Timur",
+  "kediri": "Jawa Timur",
+  "madiun": "Jawa Timur",
+  "jember": "Jawa Timur",
+  "probolinggo": "Jawa Timur",
+  "serang": "Banten",
+  "tangerang": "Banten",
+  "tangerang selatan": "Banten",
+  "cilegon": "Banten",
+  "denpasar": "Bali",
+  "mataram": "Nusa Tenggara Barat",
+  "kupang": "Nusa Tenggara Timur",
+  "pontianak": "Kalimantan Barat",
+  "palangka raya": "Kalimantan Tengah",
+  "banjarmasin": "Kalimantan Selatan",
+  "samarinda": "Kalimantan Timur",
+  "balikpapan": "Kalimantan Timur",
+  "tarakan": "Kalimantan Utara",
+  "makassar": "Sulawesi Selatan",
+  "parepare": "Sulawesi Selatan",
+  "palu": "Sulawesi Tengah",
+  "manado": "Sulawesi Utara",
+  "gorontalo": "Gorontalo",
+  "mamuju": "Sulawesi Barat",
+  "kendari": "Sulawesi Tenggara",
+  "ambon": "Maluku",
+  "ternate": "Maluku Utara",
+  "jayapura": "Papua",
+  "sorong": "Papua Barat Daya",
+  "banda aceh": "Aceh",
+  "medan": "Sumatera Utara",
+  "padang": "Sumatera Barat",
+  "pekanbaru": "Riau",
+  "batam": "Kepulauan Riau",
+  "tanjung pinang": "Kepulauan Riau",
+  "jambi": "Jambi",
+  "palembang": "Sumatera Selatan",
+  "lubuklinggau": "Sumatera Selatan",
+  "bengkulu": "Bengkulu",
+  "bandar lampung": "Lampung",
+  "metro": "Lampung",
+  "pangkalpinang": "Kepulauan Bangka Belitung",
 };
 const ID_CITIES = ["Jakarta","Bandung","Bekasi","Bogor","Depok","Cimahi","Semarang","Solo","Magelang","Yogyakarta","Surabaya","Malang","Sidoarjo","Gresik","Kediri","Serang","Tangerang","Tangerang Selatan","Cilegon","Denpasar","Mataram","Kupang","Pontianak","Palangka Raya","Banjarmasin","Samarinda","Balikpapan","Tarakan","Makassar","Parepare","Palu","Manado","Gorontalo","Mamuju","Kendari","Ambon","Ternate","Jayapura","Sorong","Banda Aceh","Medan","Padang","Pekanbaru","Batam","Tanjung Pinang","Jambi","Palembang","Lubuklinggau","Bengkulu","Bandar Lampung","Metro","Pangkalpinang","Cirebon","Sukabumi","Tasikmalaya","Purwokerto","Cilacap","Klaten","Salatiga","Madiun","Jember","Probolinggo","Batang","Tegal"];
+
+/** Opsi <select> provinsi baku (tempat lahir). */
+function provinceOptionsHTML(selected = "") {
+  const current = canonicalProvince(selected) || "";
+  return ID_PROVINCES.map(p =>
+    `<option value="${esc(p)}"${p === current ? " selected" : ""}>${esc(p)}</option>`
+  ).join("");
+}
 
 // Kode negara yang umum dipakai. Nilai disimpan apa adanya (mis. "+62") agar
 // normalisasi nomor telepon kantor yang sudah ada tetap kompatibel.
@@ -1009,6 +1092,8 @@ function bindDatePicker(input) {
     } catch (e) { /* picker bawaan browser tetap bisa dipakai lewat ikon kalender */ }
   };
   input.addEventListener("click", openPicker);
+  // Klik pada teks label / fokus lewat keyboard juga membuka kalender.
+  input.addEventListener("focus", openPicker);
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
