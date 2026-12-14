@@ -31,6 +31,154 @@ function renderChatKycGate(view, reason) {
     </div></div>`;
 }
 
+// ---------------------------------------------------------------- CUSTOMER SERVICE
+// Pesan pembuka otomatis ketika sesi CS baru dimulai (belum ada pesan sama sekali).
+const CS_GREETING_TEXT = "Terima kasih telah menghubungi Customer Service. Jika ada saran, masukan, atau kendala darurat, silakan sampaikan di sini.";
+
+let _adminUidPromise = null;
+
+// Cari akun admin Customer Service dari /Users. Utamakan email resmi
+// admin@blooddonor.id, lalu fallback ke pengguna pertama dengan role ADMIN.
+async function resolveAdminUid(force = false) {
+  if (!force && _adminUidPromise) return _adminUidPromise;
+  _adminUidPromise = (async () => {
+    const snap = await db.ref("Users").once("value");
+    const users = snap.val() || {};
+    const entries = Object.entries(users).filter(([, u]) => u && typeof u === "object");
+    const byEmail = entries.find(([, u]) => String(u.email || "").trim().toLowerCase() === "admin@blooddonor.id");
+    const byRole = entries.find(([, u]) => u.role === "ADMIN");
+    return (byEmail || byRole || [])[0] || "";
+  })().catch(() => "");
+  const uid = await _adminUidPromise;
+  if (!uid) _adminUidPromise = null; // izinkan percobaan ulang bila admin belum tersedia
+  return uid;
+}
+
+// Seed pesan pembuka dari Admin hanya bila thread belum memiliki pesan apa pun.
+// Transaksi pada node messages mencegah dua tab membuat greeting ganda.
+async function ensureCustomerServiceGreeting(roomId, adminUid, userUid) {
+  const myRole = App.profile && App.profile.role;
+  if (myRole !== "DONOR" && myRole !== "HOSPITAL") return false;
+  if (!roomId || !adminUid || !userUid || adminUid === userUid) return false;
+
+  const now = Date.now();
+  const msgRef = db.ref("chats/" + roomId + "/messages");
+  try {
+    const snap = await msgRef.once("value");
+    const existing = snap.val();
+    if (existing && Object.keys(existing).length) return false;
+
+    const cipher = await ChatCrypto.encrypt(CS_GREETING_TEXT, roomId);
+    // Kunci numerik agar urutan pesan tetap benar (pesan lain memakai timestamp).
+    const msgKey = String(now);
+    const message = {
+      senderId: adminUid,
+      recipientId: userUid,
+      timestamp: now,
+      read: false,
+      edited: false,
+      type: "text",
+      text: cipher,
+    };
+
+    const result = await msgRef.transaction((current) => {
+      if (current && Object.keys(current).length) return; // sudah ada pesan: batalkan
+      return { [msgKey]: message };
+    });
+    if (!result || !result.committed) return false;
+
+    await db.ref("chats/" + roomId).update({
+      lastMessage: cipher,
+      lastTime: now,
+      participants: { [userUid]: true, [adminUid]: true },
+    });
+    await Promise.all([
+      db.ref("userChats/" + userUid + "/" + roomId).set(true),
+      db.ref("userChats/" + adminUid + "/" + roomId).set(true),
+    ]);
+    return true;
+  } catch (err) {
+    console.warn("Gagal menyiapkan pesan Customer Service:", err);
+    return false;
+  }
+}
+
+// Tombol CS di header: buka room 1-on-1 dengan akun Admin.
+async function openCustomerServiceChat() {
+  if (!App.user || App.isGuest) return;
+  const role = App.profile && App.profile.role;
+  if (role !== "DONOR" && role !== "HOSPITAL") return;
+
+  const btn = document.getElementById("cs-btn");
+  const originalHTML = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="cs-loading" aria-hidden="true">…</span> <span class="cs-btn-label">CS</span>`;
+  }
+  try {
+    const adminUid = await resolveAdminUid();
+    if (!adminUid || adminUid === App.user.uid) {
+      toast("Akun admin Customer Service belum tersedia.", "error");
+      return;
+    }
+    const roomId = roomIdFor(App.user.uid, adminUid);
+    await ensureCustomerServiceGreeting(roomId, adminUid, App.user.uid);
+    navigate(`#/chat/${roomId}?cs=1`);
+  } catch (err) {
+    toast("Gagal membuka chat Customer Service: " + (err.message || err), "error");
+  } finally {
+    if (btn && btn.isConnected) {
+      btn.disabled = false;
+      btn.innerHTML = originalHTML;
+    }
+  }
+}
+
+// Admin mengakhiri sesi: hapus room + seluruh pesan + index daftar chat
+// untuk kedua pihak. Pengguna dapat memulai sesi baru (dengan greeting) nanti.
+let _endChatBusy = false;
+async function endChatSession(roomId, opts = {}) {
+  const me = App.user && App.user.uid;
+  if (!me || !App.profile || App.profile.role !== "ADMIN") {
+    toast("Hanya admin yang dapat mengakhiri sesi chat.", "error");
+    return false;
+  }
+  // Cegah dialog ganda dari long-press + contextmenu pada perangkat sentuh.
+  if (!roomId || _endChatBusy) return false;
+
+  const meta = opts.meta || {};
+  const participants = new Set(Object.keys(meta.participants || {}));
+  roomId.split("_").forEach((part) => { if (part) participants.add(part); });
+  participants.add(me);
+
+  _endChatBusy = true;
+  try {
+    const ok = await confirmDialog(
+      "Akhiri & Hapus Sesi Chat?",
+      "Sesi chat ini beserta seluruh pesannya akan dihapus permanen dari Firebase untuk admin dan pengguna. " +
+      "Pengguna dapat memulai sesi baru kapan saja; sesi baru akan dimulai dengan pesan pembuka dari Customer Service.",
+      "Ya, Akhiri & Hapus"
+    );
+    if (!ok) return false;
+
+    await db.ref("chats/" + roomId).remove();
+    await Promise.all([...participants].map((uid) =>
+      db.ref("userChats/" + uid + "/" + roomId).remove().catch((err) => {
+        console.warn("Gagal menghapus index chat:", err);
+      })
+    ));
+    // Cache daftar chat tidak boleh menampilkan sesi yang sudah dihapus.
+    chatListCache = { uid: null, html: "", at: 0 };
+    toast("Sesi chat diakhiri dan dihapus.", "success");
+    return true;
+  } catch (err) {
+    toast("Gagal menghapus sesi chat: " + (err.message || err), "error");
+    return false;
+  } finally {
+    _endChatBusy = false;
+  }
+}
+
 function fmtDuration(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
   const m = Math.floor(s / 60);
@@ -200,10 +348,13 @@ function waveformHeights(seedStr, count = 20) {
 }
 
 // ---------------------------------------------------------------- DAFTAR CHAT
-registerRoute("chat", (view, params) => {
+registerRoute("chat", (view, params, query) => {
+  const isCsEntry = !!(query && query.cs === "1");
+  // Room CS (dengan Admin) tetap dapat dibuka pendonor yang belum terverifikasi
+  // KYC karena tombol CS adalah jalur bantuan resmi.
+  if (params[0]) return renderChatRoom(view, params[0], { bypassGate: isCsEntry });
   const chatGate = donorChatGateReason(App.profile);
   if (chatGate) return renderChatKycGate(view, chatGate);
-  if (params[0]) return renderChatRoom(view, params[0]);
   const page = renderShell(view);
   const uid = App.user.uid;
   const role = App.profile.role;
@@ -234,6 +385,67 @@ registerRoute("chat", (view, params) => {
   const chatsData = {};
   const attached = new Set();
   let users = {};
+  bindAdminThreadActions();
+
+  // Aksi admin: tombol hapus pada tiap thread + long-press/klik kanan.
+  async function requestEndChatFromList(id, btn) {
+    if (role !== "ADMIN" || !id) return;
+    if (btn) btn.disabled = true;
+    const done = await endChatSession(id, { meta: chatsData[id] || {} });
+    if (done) {
+      delete chatsData[id];
+      renderList();
+    } else if (btn && btn.isConnected) {
+      btn.disabled = false;
+    }
+  }
+
+  function bindAdminThreadActions() {
+    if (role !== "ADMIN") return;
+    listHost.querySelectorAll("[data-end-chat]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        requestEndChatFromList(btn.dataset.endChat, btn);
+      };
+    });
+    listHost.querySelectorAll("[data-end-chat-item]").forEach((link) => {
+      let pressTimer = null;
+      let longPressed = false;
+      const clearTimer = () => {
+        if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      };
+      link.addEventListener("touchstart", () => {
+        longPressed = false;
+        clearTimer();
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          longPressed = true;
+          try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
+          requestEndChatFromList(link.dataset.endChatItem);
+        }, 650);
+      }, { passive: true });
+      link.addEventListener("touchend", (e) => {
+        clearTimer();
+        if (!longPressed) return;
+        e.preventDefault();
+        e.stopPropagation();
+        longPressed = false;
+      });
+      link.addEventListener("touchmove", clearTimer, { passive: true });
+      link.addEventListener("touchcancel", clearTimer, { passive: true });
+      link.addEventListener("click", (e) => {
+        if (!longPressed) return;
+        e.preventDefault();
+        e.stopPropagation();
+        longPressed = false;
+      });
+      link.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        requestEndChatFromList(link.dataset.endChatItem);
+      });
+    });
+  }
 
   function renderList() {
     const mine = Object.entries(chatsData)
@@ -249,21 +461,27 @@ registerRoute("chat", (view, params) => {
         const roleIcon = pRole === "HOSPITAL" ? "🏥" : pRole === "ADMIN" ? "🛡️" : "🩸";
         const roleTag = pRole === "HOSPITAL" ? "RS" : pRole === "ADMIN" ? "Admin" : "Pendonor";
         const unread = c.unread && c.unread[uid] ? '<span class="dot" title="Pesan belum dibaca"></span>' : "";
+        const canEndSession = role === "ADMIN";
+        const anchor = `
+          <a class="chat-item" href="#/chat/${id}"${canEndSession
+            ? ` data-end-chat-item="${esc(id)}" title="Tahan lama atau klik kanan untuk mengakhiri sesi chat"`
+            : ""}>
+            <span class="avatar">${esc(initials(partner.name || partnerUid))}</span>
+            <div class="chat-main">
+              <div class="chat-row-top">
+                <strong>${roleIcon} ${esc(partner.name || c.hospitalName || c.donorName || "Pengguna")} ${unread}</strong>
+                <small class="muted">${c.lastTime ? fmtAgo(c.lastTime) : ""}</small>
+              </div>
+              <div class="chat-row-sub">
+                <span class="badge badge-low">${roleTag}</span>
+                <span class="chat-preview" id="prev-${id.replace(/[^\w]/g, "")}">…</span>
+              </div>
+            </div>
+          </a>`;
         return { id, c,
-        html: `
-        <a class="chat-item" href="#/chat/${id}">
-          <span class="avatar">${esc(initials(partner.name || partnerUid))}</span>
-          <div class="chat-main">
-            <div class="chat-row-top">
-              <strong>${roleIcon} ${esc(partner.name || c.hospitalName || c.donorName || "Pengguna")} ${unread}</strong>
-              <small class="muted">${c.lastTime ? fmtAgo(c.lastTime) : ""}</small>
-            </div>
-            <div class="chat-row-sub">
-              <span class="badge badge-low">${roleTag}</span>
-              <span class="chat-preview" id="prev-${id.replace(/[^\w]/g, "")}">…</span>
-            </div>
-          </div>
-        </a>` };
+        html: canEndSession
+          ? `<div class="chat-item-wrap">${anchor}<button type="button" class="chat-end-btn" data-end-chat="${esc(id)}" title="Akhiri & Hapus Sesi Chat" aria-label="Akhiri & Hapus Sesi Chat">🗑️</button></div>`
+          : anchor };
       });
 
     listHost.innerHTML = items.length ? items.map(x => x.html).join("")
@@ -272,6 +490,7 @@ registerRoute("chat", (view, params) => {
         : role === "DONOR"
         ? "Chat dimulai dari tombol pada siaran darurat atau hasil pemindaian peta/radar."
         : "Tekan <b>+ Mulai Chat</b> untuk memulai percakapan baru."}</div>`;
+    bindAdminThreadActions();
 
     // Simpan cache dasar segera, lalu perbarui lagi setelah preview terdekripsi.
     chatListCache = { uid, html: listHost.innerHTML, at: Date.now() };
@@ -420,9 +639,9 @@ registerRoute("chat", (view, params) => {
 });
 
 // ---------------------------------------------------------------- RUANG CHAT
-function renderChatRoom(view, roomIdParam) {
+function renderChatRoom(view, roomIdParam, opts = {}) {
   const chatGate = donorChatGateReason(App.profile);
-  if (chatGate) return renderChatKycGate(view, chatGate);
+  if (chatGate && !opts.bypassGate) return renderChatKycGate(view, chatGate);
   const page = renderShell(view, { pageClass: "page-chat" });
   const uid = App.user.uid;
   const roomId = roomIdParam;
@@ -497,23 +716,51 @@ function renderChatRoom(view, roomIdParam) {
   db.ref("Users/" + partnerUid).once("value").then(s => {
     partnerData = s.val() || {};
     const pRole = partnerData.role;
-    page.querySelector("#chat-head").innerHTML = `
+    const headEl = page.querySelector("#chat-head");
+    if (!headEl) return;
+    headEl.innerHTML = `
       <a href="#/chat" class="btn btn-ghost btn-sm" aria-label="Kembali">‹</a>
       <span class="avatar">${esc(initials(partnerData.name || "?"))}</span>
       <div class="chat-head-info">
         <strong>${esc(partnerData.name || "Pengguna")}</strong>
-        <small class="muted">${pRole === "HOSPITAL" ? "🏥 Rumah Sakit" : pRole === "ADMIN" ? "🛡️ Admin" : "🩸 Pendonor"} · 🔒 AES-128</small>
+        <small class="muted">${pRole === "HOSPITAL" ? "🏥 Rumah Sakit" : pRole === "ADMIN" ? "🛡️ Customer Service" : "🩸 Pendonor"} · 🔒 AES-128</small>
       </div>`;
+    // Admin dapat mengakhiri sesi langsung dari header ruang chat.
+    if (App.profile && App.profile.role === "ADMIN") {
+      const endBtn = document.createElement("button");
+      endBtn.type = "button";
+      endBtn.className = "btn btn-sm btn-danger chat-end-head-btn";
+      endBtn.title = "Akhiri & Hapus Sesi Chat";
+      endBtn.setAttribute("aria-label", "Akhiri & Hapus Sesi Chat");
+      endBtn.innerHTML = `🗑️ <span>Akhiri</span>`;
+      endBtn.onclick = async () => {
+        endBtn.disabled = true;
+        const done = await endChatSession(roomId);
+        if (done) navigate("#/chat");
+        else if (endBtn.isConnected) endBtn.disabled = false;
+      };
+      headEl.appendChild(endBtn);
+    }
+    // Sesi CS baru (termasuk setelah sesi lama dihapus admin) diberi greeting Admin.
+    if (pRole === "ADMIN") {
+      ensureCustomerServiceGreeting(roomId, partnerUid, uid).catch(() => {});
+    }
   });
 
   // Helper kirim payload ke Firebase RTDB + update metadata room
   async function sendPayload(payload, plainPreview) {
     // Cegah pengiriman bila status verifikasi pendonor berubah saat ruang
-    // chat masih terbuka (mis. KYC baru saja ditolak admin).
-    const gateReason = donorChatGateReason(App.profile);
+    // chat masih terbuka (mis. KYC baru saja ditolak admin). Chat CS dengan
+    // Admin tetap terbuka sebagai jalur bantuan resmi.
+    const gateReason = partnerData.role === "ADMIN" ? "" : donorChatGateReason(App.profile);
     if (gateReason) {
       toast("Chat terkunci: " + gateReason, "error");
       return false;
+    }
+    // Bila sesi CS lama sudah diakhiri admin tetapi halaman masih terbuka,
+    // pastikan sesi baru dimulai dengan greeting Admin sebelum pesan pertama.
+    if (partnerData.role === "ADMIN") {
+      await ensureCustomerServiceGreeting(roomId, partnerUid, uid).catch(() => false);
     }
     try {
       const now = Date.now();
@@ -1467,7 +1714,7 @@ function renderChatRoom(view, roomIdParam) {
   });
 }
 
-registerRoute("chatroom", (view, params) => renderChatRoom(view, params[0]));
+registerRoute("chatroom", (view, params, query) => renderChatRoom(view, params[0], { bypassGate: !!(query && query.cs === "1") }));
 
 // ---------------------------------------------------------------- PETA RADAR TERPADU (dipakai Admin & Pendonor/RS)
 function mountRadarMap(page, opts = {}) {

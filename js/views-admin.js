@@ -787,6 +787,301 @@ registerRoute("admin/kyc", (view, params, query) => {
   });
 });
 
+// ---------------------------------------------------------------- STATUS PENDONOR (ELIGIBILITY)
+// Ringkas status penangguhan seorang pendonor dari field yang dipakai
+// DonorEligibility.evaluate: ineligibleUntil, eligibilityUntil, dan
+// offlineDeferralUntil (kompatibilitas data lama).
+function adminDonorDeferralInfo(user, history) {
+  const now = Date.now();
+  const toMs = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const until = Math.max(
+    toMs(user.ineligibleUntil),
+    toMs(user.eligibilityUntil),
+    toMs(user.offlineDeferralUntil),
+    0
+  );
+  const active = until > now;
+  const explicitUntil = Math.max(
+    toMs(user.ineligibleUntil),
+    toMs(user.offlineDeferralUntil)
+  );
+  // Hanya penangguhan eksplisit yang dapat dibuka admin. Masa pemulihan
+  // pasca-donor (eligibilityUntil) tetap ditampilkan, tetapi tidak dapat
+  // dihapus karena terkait keselamatan medis dan riwayat donor.
+  const canLift = explicitUntil > now;
+  const isDeferral = canLift
+    || (explicitUntil > 0 && !!String(user.ineligibleReason || "").trim());
+
+  let reason = String(
+    user.ineligibleReason || user.eligibilityReason || user.offlineDeferralReason || ""
+  ).trim();
+  let hospitalName = "";
+  let hospitalId = "";
+
+  // Cari catatan check-up / pembatalan yang memicu penangguhan. Prioritaskan
+  // riwayat dengan timestamp paling dekat dengan waktu penangguhan dicatat.
+  const entries = Object.entries(history || {})
+    .map(([key, h]) => ({ key, ...(h && typeof h === "object" ? h : {}) }))
+    .filter(h => h && typeof h === "object");
+  const triggerStatuses = new Set(["GAGAL", "NOT_ELIGIBLE", "DIBATALKAN", "REJECTED", "DITOLAK"]);
+  const isTrigger = (h) => triggerStatuses.has(String(h.status || "").toUpperCase());
+
+  if (isDeferral) {
+    const since = toMs(user.ineligibleSince) || toMs(user.eligibilityUpdatedAt);
+    const candidates = entries.filter(isTrigger);
+    let trigger = null;
+
+    // 1) Catatan riwayat yang menyimpan timestamp penangguhan sama.
+    if (explicitUntil > 0) {
+      trigger = candidates
+        .filter(h => {
+          const hu = toMs(h.ineligibleUntil);
+          return hu > 0 && Math.abs(hu - explicitUntil) < 60 * 1000;
+        })
+        .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp))[0] || null;
+    }
+    // 2) Catatan check-up yang tercatat pada waktu penangguhan dibuat.
+    if (!trigger && since) {
+      trigger = candidates
+        .filter(h => Math.abs(toMs(h.timestamp) - since) <= 10 * 60 * 1000)
+        .sort((a, b) => Math.abs(toMs(a.timestamp) - since) - Math.abs(toMs(b.timestamp) - since))[0] || null;
+    }
+    // 3) Riwayat gagal yang masih membawa timestamp penangguhan aktif.
+    if (!trigger && explicitUntil > now) {
+      trigger = candidates
+        .filter(h => toMs(h.ineligibleUntil) > now)
+        .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp))[0] || null;
+    }
+    if (trigger) {
+      if (!reason) reason = String(trigger.rejectionReason || trigger.reason || "").trim();
+      hospitalName = String(trigger.hospitalName || "").trim();
+      hospitalId = String(trigger.hospitalId || "").trim();
+    }
+  }
+
+  if (active && !reason) {
+    reason = "Penangguhan aktif tanpa alasan yang tercatat.";
+  }
+
+  return {
+    active,
+    canLift,
+    isDeferral,
+    until,
+    durationText: active ? fmtRemainingDuration(until - now) : "",
+    reason,
+    hospitalName,
+    hospitalId,
+    clearedAt: toMs(user.deferralClearedAt),
+    clearedBy: String(user.deferralClearedByName || user.deferralClearedBy || "").trim(),
+    clearReason: String(user.deferralClearReason || "").trim(),
+  };
+}
+
+registerRoute("admin/donors", (view) => {
+  const page = renderShell(view);
+  let searchTerm = "";
+  let statusFilter = "";
+  let donors = [];
+
+  page.innerHTML = `
+    <div class="section-head">
+      <div>
+        <h3>🛡️ Status Pendonor</h3>
+        <small class="muted">Kelola kelayakan donor dan buka penangguhan setelah verifikasi ulang.</small>
+      </div>
+      ${backButtonHTML("#/profile")}
+    </div>
+    <div class="ah-toolbar">
+      <div class="ah-filters">
+        <input class="input" id="ad-search" type="search" placeholder="Cari nama, email, atau golongan darah…" autocomplete="off">
+        <select class="input" id="ad-status" aria-label="Filter status kelayakan">
+          <option value="">Semua Status</option>
+          <option value="deferred">Ditangguhkan / Tidak Layak</option>
+          <option value="eligible">Layak Donor</option>
+        </select>
+      </div>
+    </div>
+    <p class="ah-count muted small" id="ad-count">Memuat data pendonor…</p>
+    <section id="ad-list" class="feed" aria-label="Daftar status pendonor"></section>`;
+
+  const listHost = page.querySelector("#ad-list");
+  const countEl = page.querySelector("#ad-count");
+  const searchInput = page.querySelector("#ad-search");
+  const statusSelect = page.querySelector("#ad-status");
+
+  function refreshDeferrals() {
+    donors.forEach(d => { d.deferral = adminDonorDeferralInfo(d.user, d.history); });
+  }
+
+  function render() {
+    refreshDeferrals();
+    const q = searchTerm.trim().toLowerCase();
+    const rows = donors.filter(d => {
+      if (statusFilter === "deferred" && !d.deferral.active) return false;
+      if (statusFilter === "eligible" && d.deferral.active) return false;
+      if (!q) return true;
+      const u = d.user;
+      return [u.name, u.email, u.phone, u.bloodType]
+        .some(v => String(v || "").toLowerCase().includes(q));
+    });
+
+    const deferredCount = donors.filter(d => d.deferral.active).length;
+    countEl.textContent = `${rows.length} dari ${donors.length} pendonor ditampilkan · ${deferredCount} sedang ditangguhkan`;
+
+    listHost.innerHTML = rows.length ? rows.map(d => {
+      const u = d.user;
+      const dep = d.deferral;
+      const kyc = kycStatusOf(u);
+      const kycBadge = kyc === "VERIFIED"
+        ? '<span class="badge badge-ok">✓ KYC Terverifikasi</span>'
+        : kyc === "REJECTED"
+        ? '<span class="badge badge-urgent">✕ KYC Ditolak</span>'
+        : '<span class="badge badge-mid">⏳ Menunggu KYC</span>';
+      const statusBadgeHTML = dep.active
+        ? `<span class="badge ${dep.isDeferral ? "badge-urgent" : "badge-mid"}">✕ Tidak Layak / Ditangguhkan</span>`
+        : '<span class="badge badge-ok">✓ Layak Donor</span>';
+
+      return `
+      <article class="donor-status-card ${dep.active ? (dep.canLift ? "is-deferred" : "is-recovery") : "is-eligible"}" data-donor-uid="${esc(d.uid)}">
+        <div class="ds-head">
+          <div class="avatar big">${esc(initials(u.name || "?"))}</div>
+          <div class="ds-info">
+            <div class="ds-title-row">
+              <strong>${esc(u.name || "Pendonor")}</strong>
+              <span class="ah-blood" title="Golongan darah">${esc(u.bloodType || "-")}</span>
+              ${kycBadge}
+            </div>
+            <small class="muted">✉️ ${esc(u.email || "-")} · 📱 ${esc(u.phone || "-")}</small>
+            <div class="kyc-status-row ds-status-row">
+              ${statusBadgeHTML}
+              ${dep.active
+                ? `<small class="muted">Sisa <b>${esc(dep.durationText)}</b> · hingga ${esc(fmtDateTime(dep.until))}</small>`
+                : ""}
+            </div>
+            ${dep.active && dep.reason
+              ? `<div class="banner ${dep.isDeferral ? "danger" : "warn"} small ds-reason"><b>Alasan:</b> ${esc(dep.reason)}</div>`
+              : ""}
+            ${dep.active && (dep.hospitalName || dep.hospitalId)
+              ? `<small class="muted">🏥 Dipicu oleh: <b>${esc(dep.hospitalName || dep.hospitalId)}</b></small>`
+              : ""}
+            ${dep.active && !dep.canLift
+              ? `<small class="muted">🔒 Masa pemulihan medis pasca-donor — tidak dapat dibuka dari panel ini.</small>`
+              : ""}
+            ${dep.clearedAt
+              ? `<div class="ds-audit">↺ Status pernah dipulihkan admin ${esc(fmtDateTime(dep.clearedAt))}${dep.clearedBy ? ` oleh ${esc(dep.clearedBy)}` : ""}${dep.clearReason ? ` — ${esc(dep.clearReason)}` : ""}</div>`
+              : ""}
+          </div>
+        </div>
+        ${dep.canLift
+          ? `<div class="action-row wrap">
+              <button type="button" class="btn btn-sm btn-primary" data-restore-donor="${esc(d.uid)}">🔓 Buka Penangguhan (Pulihkan Status)</button>
+            </div>`
+          : ""}
+      </article>`;
+    }).join("") : `<div class="empty">${(searchTerm || statusFilter)
+      ? "Tidak ada pendonor yang cocok dengan pencarian/filter."
+      : "Belum ada akun pendonor terdaftar."}</div>`;
+
+    listHost.querySelectorAll("[data-restore-donor]").forEach(btn => {
+      btn.onclick = () => restoreDonorEligibility(btn.dataset.restoreDonor, btn);
+    });
+  }
+
+  async function restoreDonorEligibility(uid, btn) {
+    const item = donors.find(d => d.uid === uid);
+    if (!item || !item.deferral.canLift) return;
+    const u = item.user;
+    const dep = item.deferral;
+    if (btn) btn.disabled = true;
+    try {
+      const note = await reasonDialog({
+        title: "Buka Penangguhan & Pulihkan Status",
+        message:
+          `Pendonor: ${u.name || "Pendonor"}\n` +
+          `Status saat ini: Tidak Layak / Ditangguhkan${dep.reason ? `\nAlasan: ${dep.reason}` : ""}` +
+          `${dep.until ? `\nBerlaku hingga: ${fmtDateTime(dep.until)}` : ""}` +
+          `${dep.hospitalName || dep.hospitalId ? `\nDipicu oleh: ${dep.hospitalName || dep.hospitalId}` : ""}` +
+          `\n\nStatus kelayakan akan dipulihkan agar pendonor dapat segera mendaftar ke siaran kembali. ` +
+          `Tindakan ini dicatat untuk audit.`,
+        options: [
+          "Kesalahan input check-up oleh pihak RS - diverifikasi via CS",
+          "Pendonor telah menjalani pemeriksaan ulang dan dinyatakan layak",
+          "Koreksi data penangguhan oleh admin",
+        ],
+        placeholder: "Tulis catatan audit / alasan pemulihan…",
+        okLabel: "Ya, Pulihkan Status",
+        danger: false,
+        minLen: 5,
+      });
+      if (note === null) return;
+
+      const now = Date.now();
+      const adminName = (App.profile && (App.profile.name || App.profile.email)) || "Admin";
+      await db.ref("Users/" + uid).update({
+        eligibilityStatus: "ELIGIBLE",
+        eligibilityReason: null,
+        eligibilityUntil: null,
+        eligibilityUpdatedAt: now,
+        offlineDeferralUntil: null,
+        offlineDeferralReason: null,
+        ineligibleUntil: null,
+        ineligibleReason: null,
+        ineligibleDurationText: null,
+        ineligibleSince: null,
+        deferralClearedBy: App.user.uid,
+        deferralClearedByName: adminName,
+        deferralClearedAt: now,
+        deferralClearReason: note.trim(),
+      });
+      toast(`Status ${u.name || "pendonor"} dipulihkan. Pendonor dapat kembali mendaftar.`, "success");
+    } catch (err) {
+      toast("Gagal memulihkan status pendonor: " + (err.message || err), "error");
+    } finally {
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
+  }
+
+  searchInput.addEventListener("input", () => { searchTerm = searchInput.value; render(); });
+  statusSelect.addEventListener("change", () => { statusFilter = statusSelect.value; render(); });
+
+  // Perbarui sisa durasi & status secara berkala tanpa menunggu perubahan data.
+  const ticker = setInterval(() => { if (donors.length) render(); }, 30000);
+  addRouteCleanup(() => clearInterval(ticker));
+
+  onNodes([
+    { key: ["Users"], path: "Users" },
+    { key: ["PrivateUsers"], path: "PrivateUsers" },
+    { key: ["donorHistory"], path: "donorHistory" },
+  ], (root) => {
+    const users = root.Users || {};
+    const priv = root.PrivateUsers || {};
+    Object.keys(priv).forEach(id => {
+      users[id] = { ...(users[id] || {}), ...(priv[id] || {}) };
+    });
+    donors = Object.entries(users)
+      .filter(([, u]) => u && u.role === "DONOR")
+      .map(([uid, u]) => {
+        const history = (root.donorHistory || {})[uid] || {};
+        return { uid, user: u, history, deferral: adminDonorDeferralInfo(u, history) };
+      })
+      .sort((a, b) => {
+        if (a.deferral.active !== b.deferral.active) return a.deferral.active ? -1 : 1;
+        if (a.deferral.active && b.deferral.active && a.deferral.until !== b.deferral.until) {
+          return b.deferral.until - a.deferral.until;
+        }
+        return String(a.user.name || "").localeCompare(String(b.user.name || ""), "id");
+      });
+    render();
+  }, () => {
+    countEl.textContent = "Gagal memuat data pendonor. Periksa izin akses admin.";
+    listHost.innerHTML = `<div class="empty">Data status pendonor tidak dapat dimuat.</div>`;
+  });
+});
+
 // ---------------------------------------------------------------- RIWAYAT BROADCAST & DONASI (GLOBAL)
 // Badge status donasi disederhanakan menjadi empat tahap yang mudah dibaca admin.
 function ahDonationBadge(raw) {
@@ -1090,13 +1385,7 @@ function ahOpenBroadcastDetail(item, root) {
       <h4 class="form-sub">📝 Catatan Rumah Sakit</h4>
       ${notesHTML}
       ${closeReason ? `<div class="banner warn small" style="white-space:pre-line">📝 ${r.status === "CANCELLED" ? "Alasan pembatalan" : "Alasan penutupan"}: ${esc(closeReason)}</div>` : ""}
-      ${isStock ? "" : `<h4 class="form-sub">🧑‍🤝‍🧑 Pendonor yang Mendaftar (${rows.length})</h4>${donorList}`}
-      <div class="action-row"><button type="button" class="btn btn-outline" data-ah-close>← Kembali</button></div>`;
-    const back = body.querySelector("[data-ah-close]");
-    if (back) back.onclick = () => {
-      const overlay = back.closest(".overlay");
-      if (overlay && overlay.__close) overlay.__close(null);
-    };
+      ${isStock ? "" : `<h4 class="form-sub">🧑‍🤝‍🧑 Pendonor yang Mendaftar (${rows.length})</h4>${donorList}`}`;
   }).catch(() => {
     body.innerHTML = `<div class="empty">Detail siaran gagal dimuat.</div>`;
   });
@@ -1212,13 +1501,7 @@ function ahOpenDonationDetail(item, root) {
       ${ck ? `${ahVitalsGrid(ck)}${ck.reason ? `<p class="muted small" style="white-space:pre-line">📝 Catatan hasil: ${esc(ck.reason)}</p>` : ""}` : `<p class="muted small">Tidak ada data tanda vital check-up yang tersimpan.</p>`}
       <p class="muted small">Hasil: <span class="badge ${outcome.cls}">${outcome.label}</span></p>
       <h4 class="form-sub">📡 Informasi Siaran Terkait</h4>
-      ${relatedBroadcast}
-      <div class="action-row"><button type="button" class="btn btn-outline" data-ah-close>← Kembali</button></div>`;
-    const back = body.querySelector("[data-ah-close]");
-    if (back) back.onclick = () => {
-      const overlay = back.closest(".overlay");
-      if (overlay && overlay.__close) overlay.__close(null);
-    };
+      ${relatedBroadcast}`;
   }).catch(() => {
     body.innerHTML = `<div class="empty">Detail donasi gagal dimuat.</div>`;
   });

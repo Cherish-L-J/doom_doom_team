@@ -56,6 +56,8 @@ code { background: #f1f2f6; padding: 1px 6px; border-radius: 6px; font-size: .78
 .brand-drop { font-size: 1.3rem; }
 .brand-drop.big { font-size: 3rem; }
 .topbar-right { display: flex; align-items: center; gap: 8px; }
+.cs-btn { white-space: nowrap; padding: 5px 10px; font-size: .72rem; gap: 4px; }
+.cs-btn .cs-loading { display: inline-block; min-width: .7em; text-align: center; letter-spacing: .5px; }
 .bottomnav {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 60;
   display: flex; justify-content: space-around;
@@ -431,6 +433,17 @@ textarea.input { resize: vertical; }
   color: var(--ink); margin-bottom: 10px;
 }
 .chat-item:hover { text-decoration: none; }
+.chat-item-wrap { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chat-item-wrap .chat-item { flex: 1; min-width: 0; margin-bottom: 0; }
+.chat-end-btn {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #f3c2c2; background: var(--primary-soft); color: var(--urgent);
+  font-size: 1.05rem; cursor: pointer;
+}
+.chat-end-btn:hover { background: #ffe3e3; }
+.chat-end-btn:disabled { opacity: .55; cursor: not-allowed; }
+.chat-end-head-btn { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
 .chat-main { flex: 1; display: flex; flex-direction: column; }
 .chat-main .dot { display: inline-block; background: var(--ok); width: 9px; height: 9px; border-radius: 50%; }
 .chat-preview { color: var(--ink-soft); font-size: .78rem; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -486,6 +499,37 @@ textarea.input { resize: vertical; }
 .doc-img { width: 110px; height: 74px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; }
 .doc-img.zoom { width: 100%; height: auto; }
 .filter-row { margin-bottom: 12px; }
+
+/* ---------- Admin: status pendonor (eligibility) ---------- */
+.donor-status-card {
+  display: flex; flex-direction: column; gap: 10px;
+  background: #fff; border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 14px 16px; border-left: 5px solid var(--line);
+}
+.donor-status-card.is-deferred { border-left-color: var(--urgent); }
+.donor-status-card.is-recovery { border-left-color: var(--amber); }
+.donor-status-card.is-eligible { border-left-color: var(--ok); }
+.ds-head { display: flex; align-items: flex-start; gap: 12px; }
+.ds-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.ds-title-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.ds-title-row strong { font-size: .95rem; }
+.ds-status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ds-reason { white-space: pre-line; }
+.ds-audit {
+  margin-top: 2px; padding-top: 6px; border-top: 1px dashed var(--line);
+  font-size: .7rem; line-height: 1.4; color: var(--ink-soft);
+}
+html.dark .donor-status-card { background: var(--card); color: var(--ink); border-color: var(--line); }
+html.dark .donor-status-card.is-deferred { border-left-color: var(--urgent); }
+html.dark .donor-status-card.is-recovery { border-left-color: var(--amber); }
+html.dark .donor-status-card.is-eligible { border-left-color: var(--ok); }
+
+@media (max-width: 420px) {
+  .donor-status-card { padding: 12px 13px; }
+  .ds-head { gap: 9px; }
+}
 
 /* ---------- Admin: riwayat broadcast & donasi ---------- */
 .ah-toolbar {
@@ -2063,6 +2107,8 @@ html.dark .map-loc-panel {
 }
 html.dark .chat-item.as-btn { background: var(--card); }
 html.dark .chat-item.as-btn:hover { border-color: var(--primary); }
+html.dark .chat-end-btn { background: rgba(211, 47, 47, .16); border-color: #5c2b32; color: #ff8a8a; }
+html.dark .chat-end-btn:hover { background: rgba(211, 47, 47, .28); }
 html.dark .req-card { background: var(--card); }
 html.dark .input,
 html.dark .stepper-input button,
@@ -2252,10 +2298,12 @@ html.dark .radar-item.donor-exact { background: rgba(52, 201, 122, .08); border-
   .auth-card { padding: 22px 18px; }
   .topbar-right { gap: 6px; }
   .topbar.guest-mode .brand small { display: none; }
+  .cs-btn { padding: 5px 8px; }
   .guest-exit { font-size: .68rem; padding: 4px 7px; }
 }
 @media (max-width: 420px) {
   .topbar.guest-mode .topbar-right > .chip:not(.guest-chip) { display: none; }
+  .cs-btn .cs-btn-label { display: none; }
   .guest-chip { font-size: .68rem; padding: 3px 8px; }
   .guest-exit { font-size: .66rem; padding: 3px 6px; }
 }

@@ -304,12 +304,15 @@ function renderShell(view, opts) {
   };
   const items = navItems[role] || navItems.DONOR;
   const pageClass = (opts && opts.pageClass) ? ` ${opts.pageClass}` : "";
+  // Tombol Customer Service hanya untuk pengguna nyata dengan peran pendonor/RS.
+  const showCsButton = !App.isGuest && (role === "DONOR" || role === "HOSPITAL");
   view.innerHTML = `
     <header class="topbar${App.isGuest ? " guest-mode" : ""}">
       <div class="topbar-inner">
         <a class="brand" href="${defaultRouteForRole(role)}"><span class="brand-drop">🩸</span> Donor Darah <small>&amp; Obat Langka</small></a>
         <div class="topbar-right">
           ${App.isGuest ? `<span class="chip chip-warn guest-chip" title="Anda menjelajahi siaran publik dalam mode read-only">👁️ Mode Tamu</span>` : ""}
+          ${showCsButton ? `<button type="button" class="btn btn-sm btn-outline cs-btn" id="cs-btn" title="Hubungi Customer Service (Admin)" aria-label="Hubungi Customer Service">🎧 <span class="cs-btn-label">CS</span></button>` : ""}
           <span class="chip">${roleLabel(role)}</span>
           ${App.isGuest ? `<button type="button" class="btn btn-sm btn-outline guest-exit" id="guest-exit" title="Keluar dari Mode Tamu">Keluar / Daftar</button>` : ""}
           <a href="#/profile" class="avatar" title="${esc(name)}">${esc(initials(name))}</a>
@@ -339,6 +342,13 @@ function renderShell(view, opts) {
         toast("Sesi tamu berakhir. Silakan masuk atau daftar akun.", "success");
       };
     }
+  }
+  const csBtn = view.querySelector("#cs-btn");
+  if (csBtn) {
+    csBtn.onclick = () => {
+      if (typeof openCustomerServiceChat === "function") openCustomerServiceChat();
+      else toast("Fitur Customer Service belum tersedia.", "error");
+    };
   }
   return view.querySelector("#page");
 }
